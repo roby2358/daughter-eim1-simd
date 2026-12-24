@@ -11,6 +11,8 @@ keeps floating-point normalization, softmax, weighted sums and the
 vocabulary projection. The word *discrete* describes how we choose the
 table entries and rules.
 
+[Matrix map](#what-each-matrix-maps-from-and-to) · [Layer 0](#layer-0--two-heads-reading-characters) · [Layer 1](#layer-1--two-heads-reading-short-histories)
+
 ## Follow one prediction
 
 Run `just repl` and enter
@@ -248,3 +250,133 @@ These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use both original feed-forward networks. The last comparison
 changes the pointer and decoder together. See the [benchmark procedure](README.md#rebuild-the-comparison)
 for the sampling and disagreement measurements.
+
+## What each matrix maps from and to
+
+**The least understood transformations are the two feed-forward networks.**
+For any input we can trace which features pass through ReLU and how
+each active feature changes the result. We have yet to explain which
+combinations of features carry a distinction such as winter versus spring
+or the second versus fourth position in a clause.
+
+Read each row below as a relation between two representations. With
+column vectors, `y = W x` means that column *j* of *W* tells us what one
+unit of input *j* contributes to every output coordinate. The C function
+`linear` computes the same relation one output row at a time.
+
+Most matrices here are 128 × 128. Equal widths can hide very different
+jobs. For example, a query helps choose **where to read**. A value
+determines **what gets carried forward**. The **residual stream** is
+the 128-number state at each position where the heads and feed-forward
+networks add their contributions.
+
+### Character representations · Startup
+
+The checkpoint supplies one 128-number descriptor per character. The
+program builds two different vectors from that same descriptor.
+
+| Matrix | From | To |
+|---|---|---|
+| `input.meaning` | 128 descriptor coordinates | 128 contributions to the character's initial residual state |
+| `output.meaning` | 128 descriptor coordinates | 128 contributions to the vector used to score that character at output |
+
+For character *c*, the C code computes
+
+```text
+embed[c]   = input.word[:, c]  + input.meaning  × descriptors[:, c]
+readout[c] = output.word[:, c] + output.meaning × descriptors[:, c]
+```
+
+The three 128 × 384 arrays indexed by *c* supply columns by lookup.
+The two `.meaning` matrices do the multiplication. **Open question.**
+How much of the similarity between two characters comes from the
+supplied descriptors, and how much comes from the learned word columns
+and projections? The tensor names alone cannot settle that.
+
+### Four attention heads · Startup and calibration
+
+Each head owns four matrices. The table names all sixteen by their
+checkpoint prefix and suffix. For example, the first row's `.q` is
+`layers.0.heads.0.q`. Each arrow maps 128 coordinates to 128 coordinates.
+
+| Checkpoint prefix | `.q` | `.k` | `.v` | `.o` |
+|---|---|---|---|---|
+| `layers.0.heads.0` | Character → query | Character → key | Character → value | Value → residual update |
+| `layers.0.heads.1` | Character → query | Character → key | Character → value | Value → residual update |
+| `layers.1.heads.0` | Context → query | Context → key | Context → value | Value → residual update |
+| `layers.1.heads.1` | Context → query | Context → key | Context → value | Value → residual update |
+
+Here *character* means the normalized input embedding. *Context* means
+the normalized output of layer 0 in the original computation. To build
+the layer 1 lookup tables, we project estimates of the individual history
+terms described below. Each head uses its own coordinates for queries,
+keys and values. Its output matrix brings the result back into the
+common residual stream so the heads' contributions can be added.
+
+Two further products connect these maps. Let *n* be the visible window
+length and stack positions as rows for these two equations.
+
+| Product | From | To |
+|---|---|---|
+| `Q × split(K)ᵀ / √128` | *n* queries and *n* split keys, each of width 128 | *n* × *n* compatibility scores, one per query and source |
+| `A × projected_values` | *n* × *n* attention weights and *n* projected vectors of width 128 | One 128-number residual update per query |
+
+The simulator tabulates the first product in 64-coordinate halves.
+It adds positional bias and applies causal softmax to get *A*. It
+still evaluates the second product during generation by accumulating
+weighted vectors. Since `.o` is linear, we can project the values
+before mixing them. In the original computation `.o` acts on the mix.
+
+**Partly understood.** Moving delimiters changes which sources the
+heads favor. That gives us evidence about addressing. We know less
+about the content carried by `.v` and `.o`, especially in layer 1.
+Seeing a head favor an earlier opening character does not tell us
+whether it passes along a topic, a grammatical cue or something else.
+
+### Feed-forward networks · Every prediction
+
+| Matrix | From | To |
+|---|---|---|
+| `layers.0.first` | Normalized state after the first two head updates | 128 signed feature scores in layer 0 |
+| `layers.0.second` | 128 nonnegative layer 0 activations | An update to the state entering layer 1 |
+| `layers.1.first` | Normalized state after the second two head updates | 128 signed feature scores in layer 1 |
+| `layers.1.second` | 128 nonnegative layer 1 activations | An update to the state used for final readout |
+
+A single feature gives us a concrete way to read these matrices.
+Take row 17 of `layers.0.first` and dot it with the normalized state.
+If the answer is negative, ReLU sets it to zero. If the answer is
++0.6, feature 17 adds **0.6 times column 17 of `layers.0.second`** to
+the residual stream. All 128 features contribute this way. The example
+uses an illustrative number and makes no claim about feature 17's meaning.
+
+**Open question.** We can steer the pointer by changing the final state
+along a direction associated with clause position. That experiment
+locates a useful signal at the output of the layer. It leaves open how
+much the feed-forward network created, transformed or simply passed
+through the residual connection.
+
+### Pointer and vocabulary · Two routes to a character
+
+| Product | From | To | When discrete mode uses it |
+|---|---|---|---|
+| `pointer.q × h` | Final normalized state, 128 | Copy query, 128 | Calibration |
+| `pointer.k × h` | Final normalized state, 128 | Copy key, 128, later combined across adjacent positions | Calibration |
+| `Qcopy × split(Kcopy)ᵀ / √128` | Copy queries and split keys | One score per query and visible source | Calibration, to derive the 25 rules |
+| `readout × h` | Final normalized state, 128 | 384 vocabulary scores before bias | Every prediction |
+| `readout × mean_error[g]` | A group's 128-coordinate state correction | 384 vocabulary corrections | Calibration, then lookup by recent group |
+
+Here `readout` stacks the 384 character vectors as rows. For group *g*,
+`mean_error[g]` is the sum of the exact minus combined normalized states
+divided by the observation count plus eight. The simulator uses the
+same readout matrix to translate both a state and a correction into
+character scores.
+
+**Partly understood.** The pointer's previous-key half helps retrieve
+a successor. We can reproduce some of that preference and still copy
+too often. We have yet to explain when context suppresses copying or
+why the readout favors one related character over another.
+
+Finally, `position.0`, `position.1`, `position.2` and `bias` are
+two-dimensional arrays that the program indexes and adds. They do
+not multiply the state. RMS normalization uses a vector's dot product
+with itself to determine its scale. It has no learned projection matrix.
