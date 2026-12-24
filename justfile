@@ -17,7 +17,7 @@ transpile:
 repl: build
     ./build/daughter
 
-poem prompt="" mode="combined": build
+poem prompt="" mode="discrete": build
     ./build/daughter --mode "$2" "$1"
 
 test: build

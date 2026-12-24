@@ -29,9 +29,19 @@ def main():
     ids = torch.cat([draw(m, 8140), draw(m, 8141), torch.tensor(noise)])
     prompts = [m.decode(row) for row in ids.tolist()]
     ref = m.forward(ids).exp()
-    for mode in ("corrected", "combined", "discrete"):
+    for mode in (
+        "rules",
+        "uniform",
+        "corrected",
+        "combined",
+        "base",
+        "roles",
+        "aligned",
+        "theme",
+        "discrete",
+    ):
         args = ["build/daughter"]
-        if mode != "combined":
+        if mode != "discrete":
             args.extend(["--mode", mode])
         raw = subprocess.check_output([*args, "--check", *prompts])
         p = torch.frombuffer(bytearray(raw), dtype=torch.float64).reshape_as(ref).exp()

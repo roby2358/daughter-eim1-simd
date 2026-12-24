@@ -113,6 +113,8 @@ static void prepare_attention(int n) {
         normalize(h[t], x[t]);
 }
 
+static void prepare_features(int n);
+static void apply_theme(double *out, int t);
 static void discrete_scores(double *out, int t, const double *pos);
 
 static void predict(int n, const double *bias, const double *q, const double *key,
@@ -122,10 +124,12 @@ static void predict(int n, const double *bias, const double *q, const double *ke
         normalize(h[t], x[t]);
         for (int i = 0; i < V; i++)
             both[i] = dot(h[t], readout[i]) + bias[t * V + i];
-        if (mode == DISCRETE)
+        if (mode >= BASE)
             discrete_scores(both + V, t, position);
         else
             scores(both + V, t, q, key, position);
+        if (mode == DISCRETE)
+            apply_theme(both, t);
         softmax(both, V + t + 1);
         for (int j = 0; j <= t; j++)
             copied[ids[j]] += both[V + j];
@@ -143,7 +147,7 @@ static void first_layer(int n) {
 /*@CONTEXT@*/
 
 static void layers(int n) {
-    int contextual = mode == COMBINED || mode == DISCRETE;
+    int contextual = mode >= COMBINED;
     if (contextual)
         prepare_context();
     first_layer(n);
@@ -162,6 +166,8 @@ static void layers(int n) {
 static void forward(int n) {
     /*@CALIBRATE@*/
     layers(n);
+    if (mode >= BASE)
+        prepare_features(n);
     /*@OUTPUT@*/
 }
 
@@ -251,4 +257,42 @@ void daughter_compare(const char *prompt, FILE *out) {
                 100 * exp(lp[n - 1][best]), tv);
     }
     mode = save;
+}
+
+// Show the actual residual contributions without changing the generation mode.
+void daughter_inspect(const char *prompt, FILE *out) {
+    int saved = mode, n = encode(prompt);
+    if (!n)
+        return;
+    mode = DISCRETE;
+    forward(n);
+    mode = saved;
+    int t = n - 1, g = cues[t].topic;
+    fprintf(out, "+ Discrete rules | current slot %d | predicting slot %d\n",
+            cues[t].slot, cues[t].slot + 1);
+    if (g < GROUPS) {
+        fprintf(out, "+ Recent uniform group %d  ", g + 1);
+        for (int c = 0; c < V; c++)
+            if (labels[1][c] == g)
+                fputs(display(c), out);
+        fputc('\n', out);
+    } else {
+        fputs("+ No recent group\n", out);
+    }
+    fputs("+ Source   Slot     Role    Align   Anchor    Theme   Rule\n", out);
+    for (int j = 0; j <= t; j++) {
+        int f[FIELDS];
+        copy_features(f, t, j);
+        fprintf(out, "+ %3d %-7s %2d %+8.4f %+8.4f %+8.4f %+8.4f   %s\n",
+                j, display(ids[j]), cues[j].slot, copy_rules[ROLE_PAIR][f[ROLE_PAIR]],
+                copy_rules[ALIGNMENT][f[ALIGNMENT]], copy_rules[ANCHOR][f[ANCHOR]],
+                copy_rules[THEME_PAIR][f[THEME_PAIR]] + copy_rules[RECENT][f[RECENT]],
+                f[ALIGNMENT] ? "match" : f[ANCHOR] ? "opening" : "-");
+    }
+    int best = 0;
+    for (int c = 1; c < V; c++)
+        if (lp[t][c] > lp[t][best])
+            best = c;
+    fprintf(out, "+ Top %s | decoder adjustment %+.4f | final probability %.2f%%\n",
+            display(best), theme_bias[g][best], 100 * exp(lp[t][best]));
 }

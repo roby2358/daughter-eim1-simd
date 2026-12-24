@@ -33,80 +33,78 @@ Run `just clean` to remove the executable, generated files, cached model downloa
 Once built, run `./build/daughter` or `./build/daughter "春風"` directly.
 The executable needs neither Python nor a network connection.
 
-## Compare attention programs
+## Inspect the 16 groups
 
-**Combined mode is the default** for the executable, `just poem` and
-`just repl`. It uses lookups for all four attention heads. Run
-`just poem "今夜的月" exact` or enter `/mode exact` in the REPL for
-the original numerical behavior. Try `/mode discrete` to replace the copy pointer with lookup rules too.
-Switch back with `/mode combined`.
-
-`just compare` shows the most likely next character for 夢裏我還有多.
-Try `just compare "春風"` for another prefix. The default example gives
-the following results on the pinned checkpoint.
-
-| Mode | Next | Probability | TV from exact |
-|---|---|---:|---:|
-| exact | 年 | 26.22% | 0 |
-| rules | 少 | 32.23% | 0.2254 |
-| corrected | 年 | 23.01% | 0.0517 |
-| uniform | 少 | 27.19% | 0.1539 |
-| combined | 少 | 20.20% | 0.0831 |
-| discrete | 少 | 20.21% | 0.0837 |
-
-Here 多年 means many years and 多少 means how much or how many.
-TV is half the sum of absolute probability differences over all 384
-tokens. Compare uses raw model probabilities, before temperature or
-unknown-token filtering. It leaves the current mode intact.
+**The default is `discrete`.** It uses table lookups in all four attention
+heads, a rule-based copy pointer and a recent-group correction to the
+vocabulary scores. Run `just repl` and try these commands.
 
 ```text
-/help
-/compare 夢裏我還有多
-/mode combined
-今夜的月
 /mode uniform
 /groups
-/mode exact
+/inspect 春風吹過山，秋雨
+/inspect 春風吹過山，秋雨落在
+/compare 夢裏我還有多
+/mode discrete
+今夜的月
 /quit
 ```
 
-Use `just poem "今夜的月" corrected` for a single sample or
-`./build/daughter --mode uniform` to start in uniform mode.
-Run `./build/daughter < example.txt` for a scripted tour.
+After 秋雨 the next slot is 3. The first example marks 吹 as a match.
+After 秋雨落在 the next slot is 5. The second example marks 春 as an
+earlier opening. `/inspect` always shows the full discrete calculation
+and leaves the current generation mode unchanged. Source positions are
+zero-based, including the start marker. The four numerical columns show
+additions to each position's copy score before softmax. The final line
+shows the vocabulary correction for the winning character.
 
-The exact path precomputes the two halves of every first-layer
-attention score and each projected value at initialization. Each head
-then uses table lookups, its original positional bias, softmax and
-weighted sums. Every mode retains the original residuals, feed-forward
-layers and joint vocabulary/copy softmax. The executable keeps
-the exact tables in memory for comparison.
+A match can have a near-zero alignment correction. The role table already
+knows that a second-position query is looking at a third-position
+candidate. The next rule fits only the remaining error. A marker in
+the Rule column identifies a relationship and does not guarantee a bonus.
 
-[groups.json](groups.json) contains the frozen character assignments
-and exception indices from poyaysis/ex80. The numerical entries are
-computed in C from the pinned weights. Each group was discovered by
-clustering the two heads' query scores, key scores and projected values.
-The rules average scores by ordered group pair and character equality,
-and values by group. The exceptions restore exact entries selected by
-frequency-weighted squared error on 768 fit sequences.
+The two partitions in [groups.json](groups.json) come from cutting two
+ex80 Ward trees at 16 groups. They cluster characters by first-layer
+query scores, key scores and projected values. The groups describe
+similar behavior and can mix several meanings.
 
-* `rules` uses the 41 frequency-weighted groups without exceptions.
-* `corrected` restores 2,061 ordered pair entries and 32 character values.
-* `uniform` uses 41 groups discovered with equal character weights and
-  restores 2,043 pairs and 32 values.
+* `/mode uniform` then `/groups` shows the partition used to estimate
+  recent context. Every character had equal weight. None of its groups
+  are singletons. Group 3 contains 我你妳她們他 and group 8 contains
+  一千十兩萬百三二次四七雙.
+* `/mode corrected` then `/groups` shows the frequency-weighted partition
+  used by the first layer in the default simulation. Four singleton
+  groups remain, including 我 and 愛. The largest groups combine many
+  rare characters. Exact mode also displays this partition for reference.
 
-* `combined` uses the corrected first layer and expanded contextual
-  lookup tables for both second-layer heads.
-* `discrete` uses the same four heads as `combined` and replaces the
-  pointer's query and key projections with 20 additive rules.
+## Compare the programs
 
-The first-layer tables in `corrected` and `uniform` use the same number of numerical entries.
-`/groups` displays the active partition, or the frequency partition
-when exact mode is selected. These are approximate simulations.
-Sampling can amplify even small differences over the length of a poem.
+Use `just poem "今夜的月" exact` for the checkpoint path. Run
+`just compare` or enter `/compare PROMPT` to see each program's top
+prediction, probability and total variation distance from exact mode.
+The comparison runs before temperature and unknown-character filtering.
+
+| Mode | Computation |
+|---|---|
+| `exact` | All first-layer pairs tabulated exactly, original second layer and pointer |
+| `rules` | First-layer means by ordered frequency group pair and character equality, no exceptions |
+| `corrected` | Restore 2,048 pair and 32 character value entries selected by frequency-weighted error |
+| `uniform` | Same correction budget with uniform groups |
+| `combined` | Corrected first layer plus contextual second-layer lookups, original pointer |
+| `base` | Combined heads plus the original 20 discrete copy rules |
+| `roles` | Base plus query and candidate clause roles |
+| `aligned` | Roles plus prediction-relative matches and earlier openings |
+| `theme` | Aligned plus recent-group effects on copying |
+| `discrete` | Theme plus recent-group corrections to the vocabulary decoder |
+
+The program retains the original residuals, feed-forward layers,
+positional bias tables and joint vocabulary/copy softmax. It keeps
+the exact tables for calibration and comparison. The 16-group choice
+prioritizes inspecting the rules. It does not minimize executable size.
 
 ## Contextual lookup tables
 
-On first use of combined or discrete mode (including `/compare`), the executable
+On first use of any contextual mode (including `/compare`), the executable
 runs the exact first layer on 768 frozen, 64-token calibration sequences
 from ex80. [calibration.txt](calibration.txt) contains token IDs sampled
 from the pinned model at temperature 0.85 in batches of 96 using seeds
@@ -139,11 +137,23 @@ distance. It adds back position bias and pools probability across repeated
 characters. The pointer uses no query or key matrix products during
 generation. Calibration still uses the checkpoint.
 
-The rules tend to overcopy on ex80's swapped-cue probes. The learned
-pointer remains the default. Running the standalone C program on ex80's
-pointer sample (seeds 8160–8162) reproduced the Python experiment's
-84.12% poem agreement and 75.55% balanced agreement. The benchmark
-below uses seeds 8140–8142.
+The structural rules count characters since `~`, Chinese comma, full
+stop, question mark, exclamation mark or newline. Delimiters have slot
+zero. Roles distinguish slots 0, 1, 2, 3 and 4 or later. For predictions
+1–3 we test whether a source in an earlier clause occupies that slot.
+Later predictions test whether a source opens an earlier clause.
+These are explicit approximations of ex80's distance findings. The
+simulator never has to infer a slot from two attention decay slopes.
+
+Recent context uses the last eight visible positions, including the
+current one, with integer weights 8 through 1. Delimiters, spaces and
+unknown tokens get no vote. The most heavily weighted uniform group
+and the accumulated evidence for each source group index two copy
+tables. The decoder adds the mean exact-minus-combined logit residual
+for the winning group, shrunk by n/(n+8). No evidence gives zero decoder
+adjustment. These are empirical group associations, not a semantic
+parser. All corrections come from the existing calibration batch, with
+no gradient training.
 
 ## Next-character agreement
 
@@ -156,17 +166,23 @@ Small differences can compound in a freely sampled poem.
 
 | Mode | Generated poems (12,288 positions) | Balanced vocabulary (3,072 positions) |
 |---|---:|---:|
-| `combined` (default) | 89.44% | 78.09% |
-| `discrete` | 84.39% | 77.25% |
-| `corrected` | 92.00% | 79.85% |
+| `rules` | 82.63% | 76.76% |
+| `corrected` | 88.90% | 78.03% |
+| `uniform` | 88.90% | 78.65% |
+| `combined` | 87.11% | 75.36% |
+| `base` | 82.63% | 74.74% |
+| `roles` | 82.55% | 74.77% |
+| `aligned` | 82.54% | 74.77% |
+| `theme` | 82.68% | 74.77% |
+| `discrete` (default) | 82.92% | 75.23% |
+
+On seeds 8140–8142 the full rules gained 36 correct top choices over
+`base` on poems. Most of the gain came from the decoder correction.
+The original 64-group discrete baseline scored 84.65% on those poems.
 
 On a separate set of 803 test positions, `exact` matched the reference
 top choice throughout. The largest absolute log probability difference
 was 7.11 × 10⁻¹⁵ across all 384 characters.
-
-The earlier ex80 first-layer study used different samples of the same
-sizes. It measured 87.28% / 79.33% for `rules`, 92.46% / 80.24% for
-`corrected`, and 91.86% / 82.49% for `uniform` (poems / balanced).
 
 ## Implementation and tests
 
@@ -199,7 +215,7 @@ before appending another character. [repl.c](repl.c) handles user input.
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks
 all 384 log probabilities at 803 positions with absolute tolerance 1e-10.
-The approximate modes are checked independently over the full vocabulary, including the context window rollover in combined mode. The C sampler uses a different random number generator from PyTorch.
+The tests check first-layer variants and combined mode against Python, including window rollover. They also check the discrete stages for causality and normalization. The C sampler uses a different random number generator from PyTorch.
 
 ## Model source
 

@@ -1,5 +1,61 @@
 // Fit ex80's ordered residual rules once, on first use of discrete mode.
-enum { FIELDS = 20, PAIR_START = 10, CELLS = (V + 1) * (V + 1) };
+// Earlier stages remain selectable so each addition can be measured.
+enum { PAIR_START = 10, CELLS = (V + 1) * (V + 1),
+       ROLE_PAIR = 20, ALIGNMENT, ANCHOR, THEME_PAIR, RECENT, FIELDS };
+enum Role { BOUNDARY, OPENING, SECOND, THIRD, INTERIOR, ROLE_COUNT };
+typedef struct {
+    int start, slot, role, topic;
+    int evidence[GROUPS];
+} ContextRule;
+static ContextRule cues[T];
+static double theme_bias[GROUPS + 1][V];
+
+static int delimiter(int c) {
+    return !strcmp(vocab[c], "~") || !strcmp(vocab[c], "，") ||
+           !strcmp(vocab[c], "。") || !strcmp(vocab[c], "！") ||
+           !strcmp(vocab[c], "？") || !strcmp(vocab[c], "\n");
+}
+
+static void prepare_features(int n) {
+    int start = -1;
+    for (int t = 0; t < n; t++) {
+        if (delimiter(ids[t]))
+            start = t;
+        ContextRule *r = &cues[t];
+        r->start = start;
+        r->slot = t - start;
+        r->role = r->slot < INTERIOR ? r->slot : INTERIOR;
+        // Eight recent symbols, newer evidence weighted more heavily.
+        memset(r->evidence, 0, sizeof r->evidence);
+        r->topic = GROUPS;
+        int best = 0;
+        for (int d = 0; d < 8 && t >= d; d++) {
+            int c = ids[t-d];
+            if (delimiter(c) || !strcmp(vocab[c], " ") || c == 1)
+                continue;
+            int g = labels[1][c];
+            r->evidence[g] += 8 - d;
+            if (r->evidence[g] > best) {
+                best = r->evidence[g];
+                r->topic = g;
+            }
+        }
+    }
+}
+
+static void apply_theme(double *out, int t) {
+    for (int i = 0; i < V; i++)
+        out[i] += theme_bias[cues[t].topic][i];
+}
+
+static int active_fields(void) {
+    switch (mode) {
+    case BASE: return ROLE_PAIR;
+    case ROLES: return ALIGNMENT;
+    case ALIGNED: return THEME_PAIR;
+    default: return FIELDS;
+    }
+}
 static double *copy_rules[FIELDS];
 
 static int category(int c) { return c == V ? GROUPS : labels[0][c]; }
@@ -11,13 +67,23 @@ static void copy_features(int *f, int t, int j) {
     int history = 0;
     while (history < 3 && j > history && ids[t-history] == ids[j-1-history])
         history++;
+    ContextRule *query = &cues[t], *source = &cues[j];
+    int predicted = query->slot + 1;
+    int earlier = source->start < query->start;
+    int group = labels[1][c];
+    int recent = query->evidence[group];
     int keys[FIELDS] = {
         0, q == prior, a == b, a * groups + b, a * groups + category(c),
         history * 8 + 4 * (q == c) + 2 * (t == j) + (j == 0),
         category(prev) * groups + category(older), q, prior, c,
         q * (V + 1) + prior, q * V + c, prior * V + c,
         t - j + T * history, history * V + c, history * V + q,
-        prev * V + q, prev * (V + 1) + older, prev * V + c, older * V + c
+        prev * V + q, prev * (V + 1) + older, prev * V + c, older * V + c,
+        query->role * ROLE_COUNT + source->role,
+        earlier && predicted <= 3 && source->slot == predicted ? predicted : 0,
+        earlier && predicted > 3 && source->role == OPENING,
+        query->topic * GROUPS + group,
+        group * 4 + (recent == 0 ? 0 : recent < 5 ? 1 : recent < 9 ? 2 : 3)
     };
     memcpy(f, keys, sizeof keys);
 }
@@ -27,7 +93,7 @@ static void discrete_scores(double *out, int t, const double *pos) {
         int f[FIELDS];
         copy_features(f, t, j);
         double s = 0;
-        for (int i = 0; i < FIELDS; i++)
+        for (int i = 0; i < active_fields(); i++)
             s += copy_rules[i][f[i]];
         out[j] = s + pos[t * T + j];
     }
@@ -44,12 +110,16 @@ static void *pointer_storage(size_t count, size_t width) {
 
 static void fit_field(int i, int *index, double *residual, int n_scores) {
     int n;
-    int size = i < PAIR_START ? (GROUPS + 1) * (GROUPS + 1) : CELLS;
+    // Identity fields include V as the missing predecessor even with few groups.
+    int size = i >= PAIR_START && i < ROLE_PAIR ? CELLS : V + 1;
+    if (size < (GROUPS + 1) * (GROUPS + 1))
+        size = (GROUPS + 1) * (GROUPS + 1);
     int *count = pointer_storage(size, sizeof(int));
     double *table = copy_rules[i] = pointer_storage(size, sizeof(double));
     n = 0;
     for (int r = 0; r < N_SAMPLES; r++) {
         load_sample(r);
+        prepare_features(LENGTH);
         for (int t = 0; t < LENGTH; t++)
             for (int j = 0; j <= t; j++) {
                 int f[FIELDS];
@@ -64,6 +134,37 @@ static void fit_field(int i, int *index, double *residual, int n_scores) {
     for (int k = 0; k < n_scores; k++)
         residual[k] -= table[index[k]];
     free(count);
+}
+
+// Fit mean residuals of the original vocabulary logits after both lookup layers.
+// The vocabulary bias cancels. Project only once per group during calibration.
+static void fit_decoder(void) {
+    Row delta[GROUPS] = {{0}};
+    int count[GROUPS] = {0};
+    for (int r = 0; r < N_SAMPLES; r++) {
+        Row original[LENGTH];
+        load_sample(r);
+        prepare_features(LENGTH);
+        mode = EXACT;
+        layers(LENGTH);
+        for (int t = 0; t < LENGTH; t++)
+            normalize(original[t], x[t]);
+        mode = COMBINED;
+        layers(LENGTH);
+        for (int t = 0; t < LENGTH; t++) {
+            int g = cues[t].topic;
+            if (g == GROUPS)
+                continue;
+            Row approx;
+            normalize(approx, x[t]);
+            count[g]++;
+            for (int i = 0; i < D; i++)
+                delta[g][i] += original[t][i] - approx[i];
+        }
+    }
+    for (int g = 0; g < GROUPS; g++)
+        for (int i = 0; i < V; i++)
+            theme_bias[g][i] = dot(delta[g], readout[i]) / (count[g] + 8);
 }
 
 static void prepare_pointer(const double *q, const double *key, const double *pos) {
@@ -90,6 +191,7 @@ static void prepare_pointer(const double *q, const double *key, const double *po
         fit_field(i, index, residual, N);
     free(index);
     free(residual);
+    fit_decoder();
     memcpy(ids, saved, sizeof ids);
     mode = prior_mode;
 }

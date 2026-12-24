@@ -147,7 +147,7 @@ def lower(source, config):
         "SECOND": forward[4:7],
         "FINISH": forward[7:8],
         "OUTPUT": forward[8:],
-        "CALIBRATE": [f"if (mode == DISCRETE) prepare_pointer({q}, {k}, {position});"],
+        "CALIBRATE": [f"if (mode >= BASE) prepare_pointer({q}, {k}, {position});"],
         "PROJECTIONS": projections,
     }
 
@@ -158,7 +158,7 @@ def rules():
     groups = [data[key] for key in ("frequency", "uniform")]
     lines = []
     for name, field, size, limit in [
-        ("labels", "labels", "V", 41),
+        ("labels", "labels", "V", 16),
         ("pair_exception", "pairs", "V * V", 384**2),
         ("value_exception", "characters", "V", 384),
     ]:
@@ -168,7 +168,7 @@ def rules():
             if any(type(i) is not int or not 0 <= i < limit for i in entries):
                 raise ValueError(field)
             if field == "labels":
-                if len(entries) != 384 or set(entries) != set(range(41)):
+                if len(entries) != 384 or set(entries) != set(range(16)):
                     raise ValueError(field)
                 cells = list(map(str, entries))
             else:

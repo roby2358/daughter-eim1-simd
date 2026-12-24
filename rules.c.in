@@ -1,5 +1,5 @@
 // Fixed ex80 assignments. Numerical rules are derived from the pinned model.
-enum { GROUPS = 41, SCORE_RULES = GROUPS * GROUPS * 2 };
+enum { GROUPS = 16, SCORE_RULES = GROUPS * GROUPS * 2 };
 typedef struct {
     double left[V][V], right[V][V];
     Row values[V];
@@ -11,9 +11,9 @@ typedef struct {
 static Exact tables[2];
 static Means means[2][2];
 /*@GROUPS@*/
-enum Mode { EXACT, RULES, CORRECTED, UNIFORM, COMBINED, DISCRETE, MODE_COUNT };
-static int mode = COMBINED;
-static const char *const modes[] = {"exact", "rules", "corrected", "uniform", "combined", "discrete"};
+enum Mode { EXACT, RULES, CORRECTED, UNIFORM, COMBINED, BASE, ROLES, ALIGNED, THEME, DISCRETE, MODE_COUNT };
+static int mode = DISCRETE;
+static const char *const modes[] = {"exact", "rules", "corrected", "uniform", "combined", "base", "roles", "aligned", "theme", "discrete"};
 
 static int rule(int scheme, int q, int k) {
     return (labels[scheme][q] * GROUPS + labels[scheme][k]) * 2 + (q == k);

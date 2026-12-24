@@ -1,4 +1,6 @@
 /help
+/inspect 春風吹過山，秋雨
+/inspect 春風吹過山，秋雨落在
 /compare 夢裏我還有多
 /mode combined
 ~今夜的月

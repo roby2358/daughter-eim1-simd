@@ -11,7 +11,9 @@ static const char *random_prompt(void) {
     return prompts[rand() % (sizeof prompts / sizeof prompts[0])];
 }
 
-static void run_prompt(const char *prompt, int compare) {
+enum Action { GENERATE, COMPARE, INSPECT };
+
+static void run_prompt(const char *prompt, enum Action action) {
     if (*prompt == '~')
         prompt++;
     char *text = malloc(strlen(prompt) + 2);
@@ -19,8 +21,11 @@ static void run_prompt(const char *prompt, int compare) {
         exit(1);
     text[0] = '~';
     strcpy(text + 1, prompt);
-    if (compare) {
-        daughter_compare(text, stdout);
+    if (action != GENERATE) {
+        if (action == INSPECT)
+            daughter_inspect(text, stdout);
+        else
+            daughter_compare(text, stdout);
         free(text);
         return;
     }
@@ -45,7 +50,7 @@ int main(int argc, char **argv) {
         argc -= 2;
     }
     if (argc == 3 && !strcmp(argv[1], "--compare")) {
-        run_prompt(argv[2], 1);
+        run_prompt(argv[2], COMPARE);
         return 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "--check")) {
@@ -58,7 +63,7 @@ int main(int argc, char **argv) {
     timespec_get(&now, TIME_UTC);
     srand((unsigned)(now.tv_sec ^ now.tv_nsec));
     if (argc == 2) {
-        run_prompt(*argv[1] ? argv[1] : random_prompt(), 0);
+        run_prompt(*argv[1] ? argv[1] : random_prompt(), GENERATE);
         return 0;
     }
     if (argc != 1) {
@@ -77,7 +82,8 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "/quit"))
             break;
         if (!strcmp(line, "/help")) {
-            puts("+ /mode combined|discrete|exact|rules|corrected|uniform   Select attention mode");
+            puts("+ /mode base|roles|aligned|theme|discrete|combined|exact|rules|corrected|uniform   Select attention mode");
+            puts("+ /inspect PROMPT   Show discrete clause and theme rules");
             puts("+ /compare PROMPT   Compare next-character choices");
             puts("+ /groups   List the active groups (frequency groups in exact mode)");
             puts("+ /quit   Exit");
@@ -91,11 +97,15 @@ int main(int argc, char **argv) {
             if (daughter_mode(line + 6))
                 printf("+ Mode %s\n", line + 6);
             else
-                puts("+ Choose combined, discrete, exact, rules, corrected or uniform.");
+                puts("+ Type /help for available modes.");
+            continue;
+        }
+        if (!strncmp(line, "/inspect ", 9)) {
+            run_prompt(line + 9, INSPECT);
             continue;
         }
         if (!strncmp(line, "/compare ", 9)) {
-            run_prompt(line + 9, 1);
+            run_prompt(line + 9, COMPARE);
             continue;
         }
         if (*line == '/') {
@@ -104,7 +114,7 @@ int main(int argc, char **argv) {
         }
         if (*line) {
             printf("+ ");
-            run_prompt(line, 0);
+            run_prompt(line, GENERATE);
         }
     }
     free(line);
