@@ -1,0 +1,250 @@
+# How the discrete simulator predicts a character
+
+Daughter has two layers. Each layer has two attention heads and one
+feed-forward network. A separate copy head, the **pointer**, gets a vote
+when the model chooses the next character.
+
+In `discrete` mode, the four attention heads look up scores and vectors.
+The pointer adds up rules about the text. **Both feed-forward networks
+still multiply by the original learned matrices.** The simulator also
+keeps floating-point normalization, softmax, weighted sums and the
+vocabulary projection. The word *discrete* describes how we choose the
+table entries and rules.
+
+## Follow one prediction
+
+Run `just repl` and enter
+
+```text
+/inspect 春風吹過山，秋雨
+```
+
+The REPL supplies the start marker. The model has read 雨 and is about
+to predict the third character of the new clause.
+
+| Character | ~ | 春 | 風 | 吹 | 過 | 山 | ， | 秋 | 雨 |
+|---|---|---|---|---|---|---|---|---|---|
+| Position in the window | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| Position in the clause | 0 | 1 | 2 | 3 | 4 | 5 | 0 | 1 | 2 |
+
+Consider one question each head must answer. **How much attention
+should 雨 at position 8 give to 吹 at position 3?** We'll call 8 the
+query position and 3 the source position. The same calculation runs
+for every visible source, including the query itself.
+
+Daughter gives each source a split key. The first 64 coordinates come
+from the preceding position, here 風. The last 64 come from the source
+itself, here 吹. At position zero the first half is zero. This lets a
+head use information about 風 when deciding how much of 吹's value
+to pass along.
+
+## Before generation
+
+[transpile.py](transpile.py) reads Daughter's Python computation and
+emits C calls with the corresponding checkpoint weights. The generated
+program builds its tables in two stages.
+
+1. At startup, `daughter_init` builds the 384 input and readout vectors
+   and compiles both first-layer heads from the weights.
+2. On first use, the contextual heads and pointer calibrate against
+   the frozen model using the 768 sequences of 64 characters in
+   [calibration.txt](calibration.txt). They estimate means and corrections
+   without gradient training. The process reuses those tables for later prompts.
+
+The character groups and exception indices are already fixed in
+[groups.json](groups.json). The program computes the numerical entries.
+Changing a prompt never changes the tables.
+
+## Layer 0 · Two heads reading characters
+
+At this layer, each character always enters with the same embedding.
+We can compute each head's response to every pair of characters once.
+In [rules.c.in](rules.c.in), `compile_head` normalizes the embeddings
+and applies that head's query, key, value and output matrices.
+
+For each ordered character pair, it stores two dot products, one per
+key half, each divided by √128. It also stores a 128-number vector for
+each character after the value and output projections. Moving the
+output projection inside the weighted sum works because it is linear.
+
+The discrete approximation groups those results into 16 frequency-weighted
+classes. A score lookup uses the query group, the source group and a flag
+saying whether the two characters are identical. A value lookup uses
+the source group alone. We restore exact entries for 2,048 ordered pairs
+and 32 character values. The two halves can independently hit exceptions.
+
+### Head 0 · Steeper distance penalty
+
+`table_head(n, 0, w_position_0)` looks up the preceding and current
+halves separately. For the example, its score is
+
+```text
+left₀(雨, 風) + right₀(雨, 吹) + position₀[8, 3]
+```
+
+In the frequency partition, 雨 belongs to group 15 and both 風 and 吹
+belong to group 16. Neither ordered pair is an exception. The head reads
+two different tables at the same group coordinates. The position term
+adds **−4.024** at this five-character distance.
+
+### Head 1 · Shallower distance penalty
+
+`table_head(n, 1, w_position_1)` uses the same character IDs and
+exception flags with its own learned scores and vectors.
+
+```text
+left₁(雨, 風) + right₁(雨, 吹) + position₁[8, 3]
+```
+
+The position term here adds **−1.127**. Head 1 gives distant sources a
+smaller penalty. Either head can still prefer a nearby or distant source
+because the character scores also matter.
+
+Each head separately applies softmax across all visible sources. It
+multiplies each source vector by the resulting attention weight and sums
+the vectors. Both heads read the same input and add their results to
+the same accumulator.
+
+### Feed-forward network 0 · Combine the updates
+
+The function `feedforward` in [kernels.c.in](kernels.c.in) first adds
+both head outputs to the original 128-number character vector. It then
+runs a small neural network independently at each position.
+
+```text
+state  = embedding + head_0 + head_1
+hidden = ReLU(layers.0.first × RMSNorm(state))
+output = state + layers.0.second × hidden
+```
+
+RMSNorm divides the vector by the square root of its mean squared
+coordinate plus 0.000001. ReLU sets negative coordinates to zero.
+The two additions preserve the information already present in the state.
+Both 128 × 128 matrices come from the checkpoint. The C implementation
+uses four double-precision lanes at a time for the dot products.
+
+## Layer 1 · Two heads reading short histories
+
+The same character can now have different vectors in different passages.
+A single entry for 雨 would lose the influence of 秋 and the comma.
+
+During calibration, `prepare_context` in [context.c.in](context.c.in)
+runs the **exact** first layer and normalizes its output. It estimates
+the mean vector for each current character, subtracts it, and repeats
+on the remaining error for the preceding character and then the one
+before that. A special index represents missing history.
+
+```text
+estimated query input at 8 = current[雨] + previous[秋] + older[，]
+estimated source input at 3 = current[吹] + previous[風] + older[春]
+```
+
+`compile_context` projects these terms through each head's original
+matrices once. Expanding the dot product of two three-term sums gives
+nine lookups per key half. The runtime function `context_head` adds up
+the entries instead of projecting the live state at every position.
+The actual first-layer output still travels along the residual path.
+
+### Head 0 · Context with the steeper penalty
+
+For the right half, head 0 compares the history ending at 雨 with the
+history ending at 吹. For the left half, it compares the same query
+history with the one ending at 風. This second history reaches back
+to the start marker. The head adds the 18 scores and the same
+`position.0` bias used by layer 0 head 0. A source at position zero
+has only the nine right-half contributions.
+
+### Head 1 · Context with the shallower penalty
+
+Head 1 makes the same history comparisons using its own projected
+tables and `position.1`. Both heads have access to the entire visible
+window. The three-character history limits how each position is
+represented, not how far back either head can look.
+
+For **both** heads, the vector returned by a source uses a different
+approximation from the score. At 吹 it is
+
+```text
+base[吹] + pair_correction[吹, 風] + older[春]
+```
+
+The pair correction estimates what remains after subtracting the
+current-character mean. For a pair observed n times, we multiply its
+mean correction by n/(n+3). An unseen pair contributes zero correction.
+The pair term takes the place of the standalone previous-character term.
+Each head weights its own projected vectors by its own softmax scores.
+
+### Feed-forward network 1 · Prepare the readout
+
+The second call to `feedforward` uses a different pair of learned
+matrices. At each position it computes
+
+```text
+state  = layer_0_output + head_0 + head_1
+hidden = ReLU(layers.1.first × RMSNorm(state))
+output = state + layers.1.second × hidden
+```
+
+This network receives the actual residual state and the two approximate
+head updates. Keeping the original network preserves its computation.
+Its output can still differ from Daughter's because its inputs changed.
+
+## The pointer · Vote for a visible character
+
+Daughter can generate a character from its vocabulary or copy one from
+a visible position. The original pointer uses learned query and split-key
+projections on the final normalized states. In [pointer.c.in](pointer.c.in),
+`discrete_scores` replaces those projections with **25 additive lookups**
+and the original pointer position bias.
+
+During calibration, `prepare_pointer` subtracts the position bias from
+the exact pointer scores. Each successive table estimates the error
+remaining after earlier tables. During generation, `copy_features`
+selects each entry directly from the text.
+
+| Fields | Information used |
+|---|---|
+| 1–10 | Baseline, literal and group matches, short history, character identities |
+| 11–20 | Character pairs, repetition, distance and corrections for preceding characters |
+| 21 | Query and source roles, from delimiter through opening, second, third and later |
+| 22 | Whether an earlier source matches the slot being predicted, for slots 1–3 |
+| 23 | Whether the source opens an earlier clause when predicting slot 4 or later |
+| 24–25 | Recent group preference and accumulated evidence for the source group |
+
+In the example, `/inspect` marks 吹 as a match. The role table already
+adds about +0.0372 to its score. The separate alignment entry rounds to
+zero because much of that relationship is already represented. The
+inspection columns show pointer corrections. They do not report the
+four attention heads' individual weights.
+
+## How the next character wins
+
+`predict` normalizes the second feed-forward output and scores all 384
+characters with the original readout vectors and bias. In discrete mode,
+the last eight positions also vote for one of the 16 **uniform** groups,
+with weights from eight down to one. Delimiters, spaces and unknown
+characters abstain. The winning group selects a vector of 384 corrections
+estimated from the difference between exact and combined vocabulary
+scores. With no votes, the correction is zero.
+
+The program runs **one softmax** over the vocabulary scores and the
+pointer scores together. Every position containing the same character
+contributes its copy probability to that character's vocabulary probability.
+A character can therefore win without being the highest-scoring copy source.
+
+## Check each substitution
+
+Run `just compare "春風吹過山，秋雨"` to see the top choices for one prefix.
+Run `just notebook` to inspect differences across the cached passages.
+
+| Mode | Layer 0 heads | Layer 1 heads | Pointer and decoder | Agreement with Daughter |
+|---|---|---|---|---:|
+| `exact` | Exact pair tables | Original projections | Original | 100.00% |
+| `corrected` | Groups and exceptions | Original projections | Original | 88.90% |
+| `combined` | Groups and exceptions | History tables | Original | 87.11% |
+| `discrete` | Groups and exceptions | History tables | Copy rules and decoder correction | 82.92% |
+
+These are top-choice agreements on 12,288 shared poem prefixes. All
+four modes use both original feed-forward networks. The last comparison
+changes the pointer and decoder together. See the [benchmark procedure](README.md#rebuild-the-comparison)
+for the sampling and disagreement measurements.

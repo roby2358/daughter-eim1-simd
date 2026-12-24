@@ -46,6 +46,7 @@ every differing character and outlines the first difference. See
 [Rebuild the comparison](#rebuild-the-comparison) for the measurements.
 
 ## Inspect the 16 groups
+[How discrete mode works](DISCRETE.md) follows one prediction through all four attention heads, both feed-forward networks and the copy pointer.
 
 **The default is `discrete`.** It uses table lookups in all four attention
 heads, a rule-based copy pointer and a recent-group correction to the
