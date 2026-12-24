@@ -124,7 +124,7 @@ static void predict(int n, const double *bias, const double *q, const double *ke
         normalize(h[t], x[t]);
         for (int i = 0; i < V; i++)
             both[i] = dot(h[t], readout[i]) + bias[t * V + i];
-        if (mode >= BASE)
+        if (mode == DISCRETE)
             discrete_scores(both + V, t, position);
         else
             scores(both + V, t, q, key, position);
@@ -166,7 +166,7 @@ static void layers(int n) {
 static void forward(int n) {
     /*@CALIBRATE@*/
     layers(n);
-    if (mode >= BASE)
+    if (mode == DISCRETE)
         prepare_features(n);
     /*@OUTPUT@*/
 }
@@ -295,4 +295,30 @@ void daughter_inspect(const char *prompt, FILE *out) {
             best = c;
     fprintf(out, "+ Top %s | decoder adjustment %+.4f | final probability %.2f%%\n",
             display(best), theme_bias[g][best], 100 * exp(lp[t][best]));
+}
+
+// Paired sampling for the notebook. Use the same independent Gumbel draws
+// for each model at a given step, even after their histories diverge.
+int daughter_rollout(const char *prompt, FILE *in, FILE *out) {
+    int n = encode(prompt);
+    if (!n)
+        return 1;
+    for (int step = 0; step < 64; step++) {
+        double noise[V], high = -INFINITY;
+        if (fread(noise, sizeof(double), V, in) != V)
+            return 1;
+        forward(n);
+        unsigned short best = 0;
+        for (int c = 0; c < V; c++) {
+            double score = lp[n-1][c] / 0.85 + noise[c];
+            if (c != 1 && score > high) {
+                high = score;
+                best = c;
+            }
+        }
+        if (fwrite(&best, sizeof best, 1, out) != 1)
+            return 1;
+        n = push(n, best);
+    }
+    return 0;
 }

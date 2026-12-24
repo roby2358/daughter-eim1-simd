@@ -31,3 +31,6 @@ compare prompt="夢裏我還有多": build
 
 benchmark: build
     PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 test/benchmark.py
+
+notebook:
+    uv run --isolated --with marimo==0.26.1 --with plotly==7.3.0 marimo edit simulations.py

@@ -9,27 +9,27 @@ typedef struct {
     Row values[GROUPS];
 } Means;
 static Exact tables[2];
-static Means means[2][2];
+static Means means[2];
 /*@GROUPS@*/
-enum Mode { EXACT, RULES, CORRECTED, UNIFORM, COMBINED, BASE, ROLES, ALIGNED, THEME, DISCRETE, MODE_COUNT };
+enum Mode { EXACT, CORRECTED, COMBINED, DISCRETE, MODE_COUNT };
 static int mode = DISCRETE;
-static const char *const modes[] = {"exact", "rules", "corrected", "uniform", "combined", "base", "roles", "aligned", "theme", "discrete"};
+static const char *const modes[] = {"exact", "corrected", "combined", "discrete"};
 
-static int rule(int scheme, int q, int k) {
-    return (labels[scheme][q] * GROUPS + labels[scheme][k]) * 2 + (q == k);
+static int rule(int q, int k) {
+    return (labels[0][q] * GROUPS + labels[0][k]) * 2 + (q == k);
 }
 
-static void derive(int scheme, int index) {
+static void derive(int index) {
     const Exact *e = &tables[index];
-    Means *m = &means[scheme][index];
+    Means *m = &means[index];
     int sizes[GROUPS] = {0}, counts[SCORE_RULES] = {0};
     for (int q = 0; q < V; q++) {
-        int g = labels[scheme][q];
+        int g = labels[0][q];
         sizes[g]++;
         for (int i = 0; i < D; i++)
             m->values[g][i] += e->values[q][i];
         for (int j = 0; j < V; j++) {
-            int r = rule(scheme, q, j);
+            int r = rule(q, j);
             counts[r]++;
             m->left[r] += e->left[q][j];
             m->right[r] += e->right[q][j];
@@ -65,34 +65,32 @@ static void compile_head(int index, const double *q, const double *key, const do
             e->right[c][j] = dot_n(query + D / 2, keys[j] + D / 2, D / 2) / sqrt(D);
         }
     }
-    for (int s = 0; s < 2; s++)
-        derive(s, index);
+    derive(index);
 }
 
 static void table_head(int n, int index, const double *pos) {
-    int s = mode == UNIFORM;
     const Exact *e = &tables[index];
-    const Means *m = &means[s][index];
+    const Means *m = &means[index];
     for (int t = 0; t < n; t++) {
         int q = ids[t];
         double a[T];
         for (int j = 0; j <= t; j++) {
-            int c = ids[j], r = rule(s, q, c);
-            int literal = mode == EXACT || (mode >= CORRECTED && pair_exception[s][q * V + c]);
+            int c = ids[j], r = rule(q, c);
+            int literal = mode == EXACT || pair_exception[0][q * V + c];
             a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t * T + j];
             if (j) {
                 int prev = ids[j - 1];
                 int direct =
-                    mode == EXACT || (mode >= CORRECTED && pair_exception[s][q * V + prev]);
-                a[j] += direct ? e->left[q][prev] : m->left[rule(s, q, prev)];
+                    mode == EXACT || pair_exception[0][q * V + prev];
+                a[j] += direct ? e->left[q][prev] : m->left[rule(q, prev)];
             }
         }
         softmax(a, t + 1);
         for (int j = 0; j <= t; j++) {
             int c = ids[j];
-            const double *row = (mode == EXACT || (mode >= CORRECTED && value_exception[s][c]))
+            const double *row = (mode == EXACT || value_exception[0][c])
                                     ? e->values[c]
-                                    : m->values[labels[s][c]];
+                                    : m->values[labels[0][c]];
             for (int i = 0; i < D; i++)
                 add[t][i] += a[j] * row[i];
         }
@@ -116,12 +114,11 @@ static const char *display(int id) {
     return vocab[id];
 }
 
-void daughter_groups(FILE *out) {
-    int s = mode == UNIFORM;
+void daughter_groups(FILE *out, int uniform) {
     for (int g = 0; g < GROUPS; g++) {
         fprintf(out, "+ %2d  ", g + 1);
         for (int c = 0; c < V; c++)
-            if (labels[s][c] == g)
+            if (labels[uniform][c] == g)
                 fputs(display(c), out);
         fputc('\n', out);
     }

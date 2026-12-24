@@ -1,6 +1,8 @@
-"""Replay ex80's paired combined-mode evaluation with the standalone binary."""
+"""Measure all four programs against PyTorch Daughter and cache notebook data."""
 
+import json
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -18,6 +20,39 @@ def draw(m, seed):
     return ids
 
 
+MODES = ("exact", "corrected", "combined", "discrete")
+
+
+def texts(model, rows):
+    return [model.decode(row) for row in rows.tolist()]
+
+
+def sample(model, prompts):
+    # One continuous draw per candidate, shared across all five programs.
+    noise = np.random.default_rng(8143).gumbel(size=(len(prompts), 64, 384))
+    histories = prompts.clone()
+    for step in range(64):
+        z = model.forward(histories)[:, -1] / 0.85
+        z[:, 1] = -torch.inf
+        choice = (z + torch.from_numpy(noise[:, step])).argmax(1, keepdim=True)
+        histories = torch.cat([histories, choice], 1)
+    ref = histories[:, prompts.size(1) :]
+    inputs = texts(model, prompts)
+    result = {"contexts": inputs, "Daughter": texts(model, ref)}
+    for mode in MODES:
+        raw = subprocess.check_output(
+            ["build/daughter", "--mode", mode, "--rollout", *inputs],
+            input=noise.tobytes(),
+        )
+        ids = np.frombuffer(raw, dtype="<u2").reshape(len(inputs), 64)
+        result[mode] = texts(model, ids)
+        print(
+            mode, "sample", int((ids != ref.numpy()).sum()), "differences", flush=True
+        )
+    assert result["exact"] == result["Daughter"]
+    return result
+
+
 def main():
     torch.set_num_threads(3)
     m = Daughter.load("build")
@@ -29,22 +64,14 @@ def main():
     ids = torch.cat([draw(m, 8140), draw(m, 8141), torch.tensor(noise)])
     prompts = [m.decode(row) for row in ids.tolist()]
     ref = m.forward(ids).exp()
-    for mode in (
-        "rules",
-        "uniform",
-        "corrected",
-        "combined",
-        "base",
-        "roles",
-        "aligned",
-        "theme",
-        "discrete",
-    ):
-        args = ["build/daughter"]
-        if mode != "discrete":
-            args.extend(["--mode", mode])
+    shared = {"contexts": prompts, "Daughter": texts(m, ref.argmax(-1))}
+    for mode in MODES:
+        args = ["build/daughter", "--mode", mode]
         raw = subprocess.check_output([*args, "--check", *prompts])
         p = torch.frombuffer(bytearray(raw), dtype=torch.float64).reshape_as(ref).exp()
+        shared[mode] = texts(m, p.argmax(-1))
+        if mode == "exact":
+            torch.testing.assert_close(p, ref, rtol=0, atol=1e-10)
         for label, i in [("poems", slice(192)), ("balanced", slice(192, None))]:
             hits = (ref[i].argmax(-1) == p[i].argmax(-1)).sum().item()
             n = len(ids[i]) * 64
@@ -52,6 +79,14 @@ def main():
             print(
                 f"{mode} {label}: {hits}/{n} ({hits / n:.2%}), TV {tv:.12f}", flush=True
             )
+
+    # Use equal-length openings so each reference batch has no padding.
+    data = {
+        "shared": {k: v[:192] for k, v in shared.items()},
+        "balanced": {k: v[192:] for k, v in shared.items()},
+        "sampled": sample(m, ids[:32, :7]),
+    }
+    Path("simulations.json").write_text(json.dumps(data, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":

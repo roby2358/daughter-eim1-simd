@@ -59,6 +59,12 @@ int main(int argc, char **argv) {
                 return 1;
         return 0;
     }
+    if (argc >= 3 && !strcmp(argv[1], "--rollout")) {
+        for (int i = 2; i < argc; i++)
+            if (daughter_rollout(argv[i], stdin, stdout))
+                return 1;
+        return 0;
+    }
     struct timespec now;
     timespec_get(&now, TIME_UTC);
     srand((unsigned)(now.tv_sec ^ now.tv_nsec));
@@ -82,15 +88,15 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "/quit"))
             break;
         if (!strcmp(line, "/help")) {
-            puts("+ /mode base|roles|aligned|theme|discrete|combined|exact|rules|corrected|uniform   Select attention mode");
+            puts("+ /mode exact|corrected|combined|discrete   Select attention mode");
             puts("+ /inspect PROMPT   Show discrete clause and theme rules");
             puts("+ /compare PROMPT   Compare next-character choices");
-            puts("+ /groups   List the active groups (frequency groups in exact mode)");
+            puts("+ /groups   First-layer groups   /groups uniform   Recent-context groups");
             puts("+ /quit   Exit");
             continue;
         }
-        if (!strcmp(line, "/groups")) {
-            daughter_groups(stdout);
+        if (!strcmp(line, "/groups") || !strcmp(line, "/groups uniform")) {
+            daughter_groups(stdout, !strcmp(line, "/groups uniform"));
             continue;
         }
         if (!strncmp(line, "/mode ", 6)) {

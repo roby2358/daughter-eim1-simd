@@ -6,7 +6,8 @@
 ~今夜的月
 /mode discrete
 春風來，秋雨來。秋
-/mode uniform
+/mode corrected
 /groups
+/groups uniform
 /mode exact
 /quit

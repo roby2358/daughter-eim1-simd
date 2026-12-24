@@ -43,16 +43,15 @@ def contextual_inputs(m, ids):
     return common + prior[recent(ids, 1)], common + delta[ids * 385 + recent(ids, 1)]
 
 
-def reference(m, ids, group, correct, combined):
+def reference(m, ids, group, combined):
     labels = torch.tensor(group["labels"])
     class_of = torch.nn.functional.one_hot(labels).double()
     averages = class_of / class_of.sum(0)
     equal = torch.eye(384, dtype=torch.bool)
     pair = torch.zeros(384 * 384, dtype=torch.bool)
     token = torch.zeros(384, dtype=torch.bool)
-    if correct:
-        pair[group["pairs"]] = True
-        token[group["characters"]] = True
+    pair[group["pairs"]] = True
+    token[group["characters"]] = True
     h = rms_norm(m.embed)
     x = m.embed[ids]
 
@@ -118,18 +117,16 @@ class Rules(unittest.TestCase):
             "".join(model.vocab[128:256]),
             "".join(model.vocab[256:]),
         ]
-        for mode in ("rules", "corrected", "uniform"):
-            group = groups["uniform" if mode == "uniform" else "frequency"]
-            for text in samples:
-                ids = torch.tensor([model.encode(text)])
-                expected = reference(model, ids, group, mode != "rules", False)
-                raw = subprocess.check_output(
-                    ["build/daughter", "--mode", mode, "--check", text]
-                )
-                actual = torch.tensor(
-                    np.frombuffer(raw, dtype="<f8").copy()
-                ).reshape_as(expected)
-                torch.testing.assert_close(actual, expected, atol=1e-10, rtol=0)
+        for text in samples:
+            ids = torch.tensor([model.encode(text)])
+            expected = reference(model, ids, groups["frequency"], False)
+            raw = subprocess.check_output(
+                ["build/daughter", "--mode", "corrected", "--check", text]
+            )
+            actual = torch.tensor(np.frombuffer(raw, dtype="<f8").copy()).reshape_as(
+                expected
+            )
+            torch.testing.assert_close(actual, expected, atol=1e-10, rtol=0)
 
     def test_combined(self):
         torch.set_num_threads(1)
@@ -143,7 +140,7 @@ class Rules(unittest.TestCase):
             for c in model.encode(prompt):
                 ids = model._push(ids, c)
             windows.append(ids)
-        expected = reference(model, torch.tensor(windows[:3]), group, True, True)
+        expected = reference(model, torch.tensor(windows[:3]), group, True)
         raw = subprocess.check_output(
             ["build/daughter", "--mode", "combined", "--check", *prompts]
         )
@@ -151,48 +148,23 @@ class Rules(unittest.TestCase):
         torch.testing.assert_close(
             actual[:384], expected.reshape(-1, 384), atol=1e-10, rtol=0
         )
-        tail = reference(model, torch.tensor([windows[-1]]), group, True, True)
+        tail = reference(model, torch.tensor([windows[-1]]), group, True)
         torch.testing.assert_close(actual[384:], tail[0], atol=1e-10, rtol=0)
 
-    def test_base_pointer(self):
-        # Log probabilities from ex80's independent Python extended rules.
-        prompt = ("~我愛你，你愛我。我愛" * 12)[:128]
-        raw = subprocess.check_output(
-            ["build/daughter", "--mode", "base", "--check", prompt, prompt[:64]]
-        )
+    def test_discrete_default(self):
+        prompt = ("~春風吹過山，秋雨落在江。" * 12)[:128]
+        args = ["--check", prompt, prompt[:64]]
+        raw = subprocess.check_output(["build/daughter", "--mode", "discrete", *args])
         lp = np.frombuffer(raw, dtype="<f8").reshape(-1, 384)
         np.testing.assert_allclose(np.exp(lp).sum(1), 1, atol=1e-12, rtol=0)
         np.testing.assert_allclose(lp[:64], lp[128:], atol=1e-10, rtol=0)
-        np.testing.assert_allclose(
-            lp[[0, 10, 63], 3:5],
-            [
-                [-2.8267636086937236, -3.5657495184367827],
-                [-2.250553333100509, -0.2336188089085002],
-                [-0.8311742303382801, -1.8930148092343093],
-            ],
-            atol=1e-10,
-            rtol=0,
-        )
-
-    def test_stages(self):
-        prompt = ("~春風吹過山，秋雨落在江。" * 12)[:128]
-        previous = None
-        args = ["--check", prompt, prompt[:64]]
-        for mode in ("base", "roles", "aligned", "theme", "discrete"):
-            raw = subprocess.check_output(["build/daughter", "--mode", mode, *args])
-            lp = np.frombuffer(raw, dtype="<f8").reshape(-1, 384)
-            np.testing.assert_allclose(np.exp(lp).sum(1), 1, atol=1e-12, rtol=0)
-            np.testing.assert_allclose(lp[:64], lp[128:], atol=1e-10, rtol=0)
-            if previous is not None:
-                self.assertGreater(np.max(np.abs(lp - previous)), 1e-7)
-            previous = lp
         self.assertEqual(raw, subprocess.check_output(["build/daughter", *args]))
 
     def test_interactive(self):
         output = subprocess.check_output(
             ["build/daughter"],
             text=True,
-            input="/mode uniform\n/groups\n/inspect 春風吹過山，秋雨\n/inspect 春風吹過山，秋雨落在\n/compare 今夜的月\n/groups\n/quit\n",
+            input="/mode corrected\n/groups uniform\n/inspect 春風吹過山，秋雨\n/inspect 春風吹過山，秋雨落在\n/compare 今夜的月\n/groups uniform\n/quit\n",
         )
         self.assertIn("predicting slot 3", output)
         self.assertIn("predicting slot 5", output)
@@ -200,5 +172,5 @@ class Rules(unittest.TestCase):
         self.assertRegex(output, r"春[^\n]+opening")
         self.assertEqual(output.count("我你妳她們他"), 2)
         self.assertEqual(output.count("+ 16  "), 2)
-        self.assertEqual(output.count("TV "), 10)
+        self.assertEqual(output.count("TV "), 4)
         self.assertIn("TV 0.0000", output)

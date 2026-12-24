@@ -33,6 +33,18 @@ Run `just clean` to remove the executable, generated files, cached model downloa
 Once built, run `./build/daughter` or `./build/daughter "春風"` directly.
 The executable needs neither Python nor a network connection.
 
+## Explore the simulations
+
+Run `just notebook` with [uv](https://docs.astral.sh/uv/) installed.
+This opens [simulations.py](simulations.py) in Marimo using cached results.
+You can explore the data without downloading the checkpoint or building C.
+
+Select **Same prefixes** to isolate next-character decisions or **Sampled
+poems** to see how disagreement accumulates. Choose a mode for the map
+and move the sequence slider to inspect a row. The notebook highlights
+every differing character and outlines the first difference. See
+[Rebuild the comparison](#rebuild-the-comparison) for the measurements.
+
 ## Inspect the 16 groups
 
 **The default is `discrete`.** It uses table lookups in all four attention
@@ -40,7 +52,7 @@ heads, a rule-based copy pointer and a recent-group correction to the
 vocabulary scores. Run `just repl` and try these commands.
 
 ```text
-/mode uniform
+/groups uniform
 /groups
 /inspect 春風吹過山，秋雨
 /inspect 春風吹過山，秋雨落在
@@ -68,11 +80,11 @@ ex80 Ward trees at 16 groups. They cluster characters by first-layer
 query scores, key scores and projected values. The groups describe
 similar behavior and can mix several meanings.
 
-* `/mode uniform` then `/groups` shows the partition used to estimate
+* `/groups uniform` shows the partition used to estimate
   recent context. Every character had equal weight. None of its groups
   are singletons. Group 3 contains 我你妳她們他 and group 8 contains
   一千十兩萬百三二次四七雙.
-* `/mode corrected` then `/groups` shows the frequency-weighted partition
+* `/groups` shows the frequency-weighted partition
   used by the first layer in the default simulation. Four singleton
   groups remain, including 我 and 愛. The largest groups combine many
   rare characters. Exact mode also displays this partition for reference.
@@ -87,15 +99,9 @@ The comparison runs before temperature and unknown-character filtering.
 | Mode | Computation |
 |---|---|
 | `exact` | All first-layer pairs tabulated exactly, original second layer and pointer |
-| `rules` | First-layer means by ordered frequency group pair and character equality, no exceptions |
-| `corrected` | Restore 2,048 pair and 32 character value entries selected by frequency-weighted error |
-| `uniform` | Same correction budget with uniform groups |
+| `corrected` | First-layer means for 16 groups with 2,048 pair and 32 value exceptions, original second layer and pointer |
 | `combined` | Corrected first layer plus contextual second-layer lookups, original pointer |
-| `base` | Combined heads plus the original 20 discrete copy rules |
-| `roles` | Base plus query and candidate clause roles |
-| `aligned` | Roles plus prediction-relative matches and earlier openings |
-| `theme` | Aligned plus recent-group effects on copying |
-| `discrete` | Theme plus recent-group corrections to the vocabulary decoder |
+| `discrete` | Combined heads plus copy rules for character history, roles, alignment and recent context, with vocabulary corrections |
 
 The program retains the original residuals, feed-forward layers,
 positional bias tables and joint vocabulary/copy softmax. It keeps
@@ -155,30 +161,41 @@ adjustment. These are empirical group associations, not a semantic
 parser. All corrections come from the existing calibration batch, with
 no gradient training.
 
-## Next-character agreement
+## Rebuild the comparison
 
 Run `just benchmark` with PyTorch, NumPy and safetensors installed.
-This compares the standalone executable with the pinned model on
-192 fresh generated sequences and 48 shuffled sequences containing
-equal counts of each vocabulary item. All modes receive the same
-prefix at each step. The test measures agreement on next characters.
-Small differences can compound in a freely sampled poem.
+The benchmark writes [simulations.json](simulations.json). The notebook
+reads this file directly, including after `just clean`.
 
-| Mode | Generated poems (12,288 positions) | Balanced vocabulary (3,072 positions) |
+The shared-prefix test compares the top choice at each of 64 positions
+in 192 generated sequences (seeds 8140–8141). All programs read the same
+history at each position. The balanced control uses 48 shuffled sequences
+with equal counts of every token across the batch (seed 8142).
+
+| Mode | Poem agreement | Differences out of 12,288 | Balanced agreement |
+|---|---:|---:|---:|
+| `exact` | 100% | 0 | 100% |
+| `corrected` | 88.90% | 1,364 | 78.03% |
+| `combined` | 87.11% | 1,584 | 75.36% |
+| `discrete` | 82.92% | 2,099 | 75.23% |
+
+For sampled poems we start from the first 32 openings (start marker
+plus six characters). Each program writes 64 characters and reads back
+its own output. PyTorch and C use the same Gumbel draws at each step
+(seed 8143, temperature 0.85, unknown character excluded). This couples
+the sampling decisions while keeping the usual sampling distribution.
+The ordinary REPL uses its own random generator.
+
+| Mode | Different positions out of 2,048 | Median first difference |
 |---|---:|---:|
-| `rules` | 82.63% | 76.76% |
-| `corrected` | 88.90% | 78.03% |
-| `uniform` | 88.90% | 78.65% |
-| `combined` | 87.11% | 75.36% |
-| `base` | 82.63% | 74.74% |
-| `roles` | 82.55% | 74.77% |
-| `aligned` | 82.54% | 74.77% |
-| `theme` | 82.68% | 74.77% |
-| `discrete` (default) | 82.92% | 75.23% |
+| `exact` | 0 | None |
+| `corrected` | 1,224 | 6 |
+| `combined` | 1,112 | 5 |
+| `discrete` | 1,282 | 3 |
 
-On seeds 8140–8142 the full rules gained 36 correct top choices over
-`base` on poems. Most of the gain came from the decoder correction.
-The original 64-group discrete baseline scored 84.65% on those poems.
+Positions start at one and exclude the opening. A single insertion can
+shift many later comparisons. The median excludes identical sequences.
+These counts depend on the sampled openings and draws.
 
 On a separate set of 803 test positions, `exact` matched the reference
 top choice throughout. The largest absolute log probability difference
@@ -215,7 +232,7 @@ before appending another character. [repl.c](repl.c) handles user input.
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks
 all 384 log probabilities at 803 positions with absolute tolerance 1e-10.
-The tests check first-layer variants and combined mode against Python, including window rollover. They also check the discrete stages for causality and normalization. The C sampler uses a different random number generator from PyTorch.
+The tests also check corrected and combined modes against Python, window rollover, causality, normalization and paired sampling.
 
 ## Model source
 

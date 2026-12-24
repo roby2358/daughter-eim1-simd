@@ -48,14 +48,6 @@ static void apply_theme(double *out, int t) {
         out[i] += theme_bias[cues[t].topic][i];
 }
 
-static int active_fields(void) {
-    switch (mode) {
-    case BASE: return ROLE_PAIR;
-    case ROLES: return ALIGNMENT;
-    case ALIGNED: return THEME_PAIR;
-    default: return FIELDS;
-    }
-}
 static double *copy_rules[FIELDS];
 
 static int category(int c) { return c == V ? GROUPS : labels[0][c]; }
@@ -93,7 +85,7 @@ static void discrete_scores(double *out, int t, const double *pos) {
         int f[FIELDS];
         copy_features(f, t, j);
         double s = 0;
-        for (int i = 0; i < active_fields(); i++)
+        for (int i = 0; i < FIELDS; i++)
             s += copy_rules[i][f[i]];
         out[j] = s + pos[t * T + j];
     }
