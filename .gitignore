@@ -1,6 +1,9 @@
 # Generated C, binaries and downloaded model inputs
 /build/
 /daughter
+/daughter.c
+/daughter.h
+/a.out
 *.o
 *.safetensors
 
@@ -10,4 +13,12 @@ __pycache__/
 *.py[cod]
 .ruff_cache/
 .pytest_cache/
+
+# Marimo session data and local HTML exports
 /__marimo__/
+/simulations.html
+
+# Local backups and environment settings
+/*.bundle
+.env
+.env.local
