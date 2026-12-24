@@ -33,7 +33,12 @@ Run `just clean` to remove the executable, generated files, cached model downloa
 Once built, run `./build/daughter` or `./build/daughter "春風"` directly.
 The executable needs neither Python nor a network connection.
 
-## Compare the first-layer programs
+## Compare attention programs
+
+**Combined mode is the default** for the executable, `just poem` and
+`just repl`. It uses lookups for all four attention heads. Run
+`just poem "今夜的月" exact` or enter `/mode exact` in the REPL for
+the original numerical behavior. Switch back with `/mode combined`.
 
 `just compare` shows the most likely next character for 夢裏我還有多.
 Try `just compare "春風"` for another prefix. The default example gives
@@ -45,6 +50,7 @@ the following results on the pinned checkpoint.
 | rules | 少 | 32.23% | 0.2254 |
 | corrected | 年 | 23.01% | 0.0517 |
 | uniform | 少 | 27.19% | 0.1539 |
+| combined | 少 | 20.20% | 0.0831 |
 
 Here 多年 means many years and 多少 means how much or how many.
 TV is half the sum of absolute probability differences over all 384
@@ -54,7 +60,7 @@ unknown-token filtering. It leaves the current mode intact.
 ```text
 /help
 /compare 夢裏我還有多
-/mode corrected
+/mode combined
 今夜的月
 /mode uniform
 /groups
@@ -66,11 +72,11 @@ Use `just poem "今夜的月" corrected` for a single sample or
 `./build/daughter --mode uniform` to start in uniform mode.
 Run `./build/daughter < example.txt` for a scripted tour.
 
-The default exact path precomputes the two halves of every first-layer
+The exact path precomputes the two halves of every first-layer
 attention score and each projected value at initialization. Each head
 then uses table lookups, its original positional bias, softmax and
 weighted sums. Every mode retains the original residuals, feed-forward
-layers, second-layer attention and copy decoder. The executable keeps
+layers and copy decoder. The executable keeps
 the exact tables in memory for comparison.
 
 [groups.json](groups.json) contains the frozen character assignments
@@ -86,34 +92,56 @@ frequency-weighted squared error on 768 fit sequences.
 * `uniform` uses 41 groups discovered with equal character weights and
   restores 2,043 pairs and 32 values.
 
-The two corrected modes use the same number of numerical entries.
+* `combined` uses the corrected first layer and expanded contextual
+  lookup tables for both second-layer heads. All other modes retain
+  the original second-layer attention.
+
+The first-layer tables in `corrected` and `uniform` use the same number of numerical entries.
 `/groups` displays the active partition, or the frequency partition
 when exact mode is selected. These are approximate simulations.
 Sampling can amplify even small differences over the length of a poem.
 
+## Contextual lookup tables
+
+On first use of combined mode (including `/compare`), the executable
+runs the exact first layer on 768 frozen, 64-token calibration sequences
+from ex80. [calibration.txt](calibration.txt) contains token IDs sampled
+from the pinned model at temperature 0.85 in batches of 96 using seeds
+8000 through 8007. The transpiler embeds the IDs in C. No additional
+model files, Python or network access are needed at runtime.
+
+[context.c.in](context.c.in) estimates the average normalized input for
+each character, then estimates successive corrections from the two
+preceding characters. It uses the original second-layer projections
+once to build score tables and value vectors. During generation each
+head adds scores for pairs of short histories and the positional bias,
+then applies softmax across all visible positions. Values include a
+correction for the preceding character pair, shrunk by n/(n+3) for
+n observations. Unseen pairs get zero correction. The tables remain
+in memory for the process lifetime. Calibration uses temporary memory
+that is released before generation.
+
 ## Next-character agreement
 
-The default `exact` C mode matched the pinned PyTorch model's top choice
-at all 803 test positions (100%). Across all 384 characters at each
-position, the largest absolute difference in log probability was
-7.11 × 10⁻¹⁵.
-
-For the approximate modes, `poyaysis/ex80/discover.json` reports how
-often each first-layer replacement chose the same next character as
-Daughter given the same prefix. The experiment used the same groups
-and exception indices as this executable.
+Run `just benchmark` with PyTorch, NumPy and safetensors installed.
+This compares the standalone executable with the pinned model on
+192 fresh generated sequences and 48 shuffled sequences containing
+equal counts of each vocabulary item. Both modes receive the same
+prefix at each step. The test measures agreement on next characters.
+Small differences can compound in a freely sampled poem.
 
 | Mode | Generated poems (12,288 positions) | Balanced vocabulary (3,072 positions) |
 |---|---:|---:|
-| `rules` | 87.28% | 79.33% |
-| `corrected` | **92.46%** | 80.24% |
-| `uniform` | 91.86% | **82.49%** |
+| `combined` (default) | 89.44% | 78.09% |
+| `corrected` | 92.00% | 79.85% |
 
-The poetry test used 192 fresh sequences generated by Daughter. The
-balanced test used 48 shuffled sequences with every character equally
-frequent across the set. These scores measure agreement on fixed
-prefixes. They do not predict how often two independently sampled
-poems will match.
+On a separate set of 803 test positions, `exact` matched the reference
+top choice throughout. The largest absolute log probability difference
+was 7.11 × 10⁻¹⁵ across all 384 characters.
+
+The earlier ex80 first-layer study used different samples of the same
+sizes. It measured 87.28% / 79.33% for `rules`, 92.46% / 80.24% for
+`corrected`, and 91.86% / 82.49% for `uniform` (poems / balanced).
 
 ## Implementation and tests
 
@@ -146,7 +174,7 @@ before appending another character. [repl.c](repl.c) handles user input.
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks
 all 384 log probabilities at 803 positions with absolute tolerance 1e-10.
-The approximate paths are checked separately against a PyTorch implementation of the grouping and exceptions over the full vocabulary. The C sampler uses a different random number generator from PyTorch.
+The approximate modes are checked independently over the full vocabulary, including the context window rollover in combined mode. The C sampler uses a different random number generator from PyTorch.
 
 ## Model source
 

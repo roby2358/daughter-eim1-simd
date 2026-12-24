@@ -17,7 +17,7 @@ transpile:
 repl: build
     ./build/daughter
 
-poem prompt="" mode="exact": build
+poem prompt="" mode="combined": build
     ./build/daughter --mode "$2" "$1"
 
 test: build
@@ -28,3 +28,6 @@ clean:
 
 compare prompt="夢裏我還有多": build
     ./build/daughter --compare "$1"
+
+benchmark: build
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 test/benchmark.py

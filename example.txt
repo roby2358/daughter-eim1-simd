@@ -1,6 +1,6 @@
 /help
 /compare 夢裏我還有多
-/mode corrected
+/mode combined
 ~今夜的月
 /mode uniform
 /groups

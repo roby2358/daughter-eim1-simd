@@ -34,7 +34,9 @@ class Equivalence(unittest.TestCase):
                 for token in m.encode(text):
                     ids = m._push(ids, token)
                 reference = m.forward(torch.tensor([ids]))[0]
-                data = subprocess.check_output(["build/daughter", "--check", text])
+                data = subprocess.check_output(
+                    ["build/daughter", "--mode", "exact", "--check", text]
+                )
                 actual = torch.frombuffer(bytearray(data), dtype=torch.float64).reshape(
                     -1, 384
                 )

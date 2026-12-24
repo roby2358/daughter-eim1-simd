@@ -48,8 +48,12 @@ int main(int argc, char **argv) {
         run_prompt(argv[2], 1);
         return 0;
     }
-    if (argc == 3 && !strcmp(argv[1], "--check"))
-        return daughter_check(argv[2], stdout);
+    if (argc >= 3 && !strcmp(argv[1], "--check")) {
+        for (int i = 2; i < argc; i++)
+            if (daughter_check(argv[i], stdout))
+                return 1;
+        return 0;
+    }
     struct timespec now;
     timespec_get(&now, TIME_UTC);
     srand((unsigned)(now.tv_sec ^ now.tv_nsec));
@@ -73,7 +77,7 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "/quit"))
             break;
         if (!strcmp(line, "/help")) {
-            puts("+ /mode exact|rules|corrected|uniform   Select a first-layer program");
+            puts("+ /mode combined|exact|rules|corrected|uniform   Select attention mode");
             puts("+ /compare PROMPT   Compare next-character choices");
             puts("+ /groups   List the active groups (frequency groups in exact mode)");
             puts("+ /quit   Exit");
@@ -87,7 +91,7 @@ int main(int argc, char **argv) {
             if (daughter_mode(line + 6))
                 printf("+ Mode %s\n", line + 6);
             else
-                puts("+ Choose exact, rules, corrected or uniform.");
+                puts("+ Choose combined, exact, rules, corrected or uniform.");
             continue;
         }
         if (!strncmp(line, "/compare ", 9)) {

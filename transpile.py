@@ -96,7 +96,7 @@ def lower(source, config):
     methods = {
         node.name: node for node in cls.body if isinstance(node, ast.FunctionDef)
     }
-    init, forward = [], []
+    init, forward, projections = [], [], []
     tables = {"self.embed": "embed", "self.unembed": "readout"}
     for target, expr, env in assignments(methods["__init__"].body, {}):
         if target in tables:
@@ -120,6 +120,9 @@ def lower(source, config):
                 init.append(f"    compile_head({i}, {q}, {k}, {v}, {o});")
                 forward.append(f"    table_head(n, {i}, {position});")
             else:
+                projections.append(
+                    f"    compile_context({env['i']}, fit, {q}, {k}, {v}, {o}, {position});"
+                )
                 forward.append(f"    head(n, {q}, {k}, {v}, {o}, {position});")
         elif target == "act":
             (first,) = weights(expr, env)
@@ -136,7 +139,15 @@ def lower(source, config):
         or len(forward) != config["layers"] * (2 + config["heads"]) + 1
     ):
         raise ValueError("Unrecognized Daughter graph")
-    return "\n".join(init), "\n".join(forward)
+    if config["layers"] != 2 or config["heads"] != 2:
+        raise ValueError("Expected two layers of two heads")
+    return {
+        "INIT": init,
+        "FIRST": forward[:4],
+        "SECOND": forward[4:7],
+        "OUTPUT": forward[7:],
+        "PROJECTIONS": projections,
+    }
 
 
 def rules():
@@ -170,12 +181,31 @@ def rules():
 
 def main():
     config = json.loads(fetch("config.json"))
-    init, forward = lower(fetch("daughter.py"), config["config"])
+    calls = lower(fetch("daughter.py"), config["config"])
     checkpoint = fetch("model.safetensors")
     template = Path("kernels.c.in").read_text().replace("/*@RULES@*/", rules())
-    template = template.replace("    /*@INIT@*/", init).replace(
-        "    /*@FORWARD@*/", forward
+    template = template.replace("/*@CONTEXT@*/", Path("context.c.in").read_text())
+    rows = [
+        list(map(int, line.split()))
+        for line in Path("calibration.txt").read_text().splitlines()
+    ]
+    if len(rows) != 768 or any(
+        len(row) != 64 or min(row) < 0 or max(row) >= 384 for row in rows
+    ):
+        raise ValueError("Bad calibration data")
+    pairs = {(c, row[t - 1] if t else 384) for row in rows for t, c in enumerate(row)}
+    data = "\n".join("{" + ",".join(map(str, row)) + "}," for row in rows)
+    template = template.replace("/*@ROWS@*/", data).replace(
+        "/*@PAIRS@*/", str(len(pairs) + 1)
     )
+    for key, lines in calls.items():
+        indent = "        " if key == "SECOND" else "    "
+        template = template.replace(
+            indent + "/*@" + key + "@*/",
+            "\n".join(indent + line.strip() for line in lines),
+        )
+    if template.count("/*@") != 1:
+        raise ValueError("Unresolved C template marker")
     before, after = template.split("/*@CONSTANTS@*/")
     with Path("build/daughter.c").open("w") as out:
         out.write(before)

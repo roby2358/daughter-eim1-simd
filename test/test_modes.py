@@ -10,7 +10,40 @@ import torch
 from daughter import Daughter, rms_norm
 
 
-def reference(m, ids, group, correct):
+def recent(ids, d):
+    return torch.nn.functional.pad(ids, (d, 0), value=384)[:, : ids.size(1)]
+
+
+def mean_by(index, x, n, shrink):
+    sums = torch.zeros((n, 128), dtype=x.dtype)
+    sums.index_add_(0, index.flatten(), x.reshape(-1, 128))
+    counts = index.flatten().bincount(minlength=n)
+    return sums / (counts + shrink).clamp_min(1)[:, None]
+
+
+def contextual_inputs(m, ids):
+    # Independently reconstruct short histories in hidden space, then
+    # let PyTorch do the original projections instead of table lookups.
+    fit = torch.tensor(np.loadtxt("calibration.txt", dtype=np.int64))
+    x = m.embed[fit]
+    norm = rms_norm(x)
+    for i in range(2):
+        key = f"layers.0.heads.{i}"
+        a = m._scores(norm, key, i).softmax(-1)
+        x = x + a @ (norm @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
+    h = rms_norm(
+        x + (rms_norm(x) @ m.W["layers.0.first"].T).relu() @ m.W["layers.0.second"].T
+    )
+    base = mean_by(fit, h, 385, 0)
+    residual = h - base[fit]
+    prior = mean_by(recent(fit, 1), residual, 385, 0)
+    older = mean_by(recent(fit, 2), residual - prior[recent(fit, 1)], 385, 0)
+    delta = mean_by(fit * 385 + recent(fit, 1), residual, 384 * 385, 3)
+    common = base[ids] + older[recent(ids, 2)]
+    return common + prior[recent(ids, 1)], common + delta[ids * 385 + recent(ids, 1)]
+
+
+def reference(m, ids, group, correct, combined):
     labels = torch.tensor(group["labels"])
     class_of = torch.nn.functional.one_hot(labels).double()
     averages = class_of / class_of.sum(0)
@@ -50,11 +83,13 @@ def reference(m, ids, group, correct):
     # remainder explicitly to retain duplicate characters and their contexts.
     for layer in range(2):
         if layer:
-            norm = rms_norm(x)
+            norm, values = (
+                contextual_inputs(m, ids) if combined else (rms_norm(x), rms_norm(x))
+            )
             for i in range(2):
                 key = f"layers.1.heads.{i}"
                 att = m._scores(norm, key, i).softmax(2)
-                x = x + att @ (norm @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
+                x = x + att @ (values @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
         x = (
             x
             + (rms_norm(x) @ m.W[f"layers.{layer}.first"].T).relu()
@@ -87,7 +122,7 @@ class Rules(unittest.TestCase):
             group = groups["uniform" if mode == "uniform" else "frequency"]
             for text in samples:
                 ids = torch.tensor([model.encode(text)])
-                expected = reference(model, ids, group, mode != "rules")
+                expected = reference(model, ids, group, mode != "rules", False)
                 raw = subprocess.check_output(
                     ["build/daughter", "--mode", mode, "--check", text]
                 )
@@ -96,6 +131,31 @@ class Rules(unittest.TestCase):
                 ).reshape_as(expected)
                 torch.testing.assert_close(actual, expected, atol=1e-10, rtol=0)
 
+    def test_combined_default(self):
+        torch.set_num_threads(1)
+        model = Daughter.load("build")
+        group = json.loads(Path("groups.json").read_text())["frequency"]
+        text = "".join(model.vocab)
+        prompts = [text[:128], text[128:256], text[256:], text[:129]]
+        windows = []
+        for prompt in prompts:
+            ids = []
+            for c in model.encode(prompt):
+                ids = model._push(ids, c)
+            windows.append(ids)
+        expected = reference(model, torch.tensor(windows[:3]), group, True, True)
+        raw = subprocess.check_output(["build/daughter", "--check", *prompts])
+        explicit = subprocess.check_output(
+            ["build/daughter", "--mode", "combined", "--check", *prompts]
+        )
+        self.assertEqual(raw, explicit)
+        actual = torch.frombuffer(bytearray(raw), dtype=torch.float64).reshape(-1, 384)
+        torch.testing.assert_close(
+            actual[:384], expected.reshape(-1, 384), atol=1e-10, rtol=0
+        )
+        tail = reference(model, torch.tensor([windows[-1]]), group, True, True)
+        torch.testing.assert_close(actual[384:], tail[0], atol=1e-10, rtol=0)
+
     def test_interactive(self):
         output = subprocess.check_output(
             ["build/daughter"],
@@ -103,5 +163,5 @@ class Rules(unittest.TestCase):
             input="/mode uniform\n/groups\n/compare 今夜的月\n/groups\n/quit\n",
         )
         self.assertEqual(output.count("我你妳她們他"), 2)
-        self.assertEqual(output.count("TV "), 4)
+        self.assertEqual(output.count("TV "), 5)
         self.assertIn("TV 0.0000", output)

@@ -1,0 +1,149 @@
+// Frozen ex80 calibration IDs. Index V represents a missing predecessor.
+enum { LENGTH = 64, PAIRS = /*@PAIRS@*/ };
+static const unsigned short samples[][LENGTH] = {
+    /*@ROWS@*/
+};
+enum { N_SAMPLES = sizeof(samples) / sizeof(samples[0]) };
+typedef struct {
+    Row state[N_SAMPLES][LENGTH];
+    Row term[3][V + 1];
+    Row correction[PAIRS];
+    int count[PAIRS];
+} Fit;
+typedef struct {
+    double score[3][3][2][V + 1][V + 1];
+    Row base[V], older[V + 1], correction[PAIRS];
+    const double *pos;
+} Context;
+static Context contexts[2];
+static int pair_id[V][V + 1];
+
+static int sample_at(int row, int t) { return t < 0 ? V : samples[row][t]; }
+
+// Successively remove the mean for the current token and each of its two predecessors.
+static void fit_term(Fit *fit, int d) {
+    int count[V + 1] = {0};
+    for (int r = 0; r < N_SAMPLES; r++)
+        for (int t = 0; t < LENGTH; t++) {
+            int c = sample_at(r, t - d);
+            count[c]++;
+            for (int i = 0; i < D; i++)
+                fit->term[d][c][i] += fit->state[r][t][i];
+        }
+    for (int c = 0; c <= V; c++)
+        if (count[c])
+            for (int i = 0; i < D; i++)
+                fit->term[d][c][i] /= count[c];
+    for (int r = 0; r < N_SAMPLES; r++)
+        for (int t = 0; t < LENGTH; t++) {
+            int c = sample_at(r, t - d);
+            for (int i = 0; i < D; i++)
+                fit->state[r][t][i] -= fit->term[d][c][i];
+        }
+}
+
+static void fit_pairs(Fit *fit) {
+    int next = 1; // Unseen pairs get the zero correction at index 0.
+    for (int r = 0; r < N_SAMPLES; r++)
+        for (int t = 0; t < LENGTH; t++) {
+            int *slot = &pair_id[samples[r][t]][sample_at(r, t - 1)];
+            if (!*slot)
+                *slot = next++;
+            fit->count[*slot]++;
+            for (int i = 0; i < D; i++)
+                fit->correction[*slot][i] += fit->state[r][t][i];
+        }
+    for (int j = 1; j < PAIRS; j++)
+        for (int i = 0; i < D; i++)
+            fit->correction[j][i] /= fit->count[j] + 3;
+}
+
+static void project_value(Row out, const Row in, const double *vmat, const double *omat) {
+    Row tmp;
+    linear(tmp, vmat, in);
+    linear(out, omat, tmp);
+}
+
+static void compile_context(int index, const Fit *fit, const double *q, const double *key,
+                            const double *val, const double *output, const double *pos) {
+    Context *f = &contexts[index];
+    f->pos = pos;
+    static Row queries[3][V + 1], keys[3][V + 1];
+    for (int d = 0; d < 3; d++)
+        for (int c = 0; c <= V; c++) {
+            linear(queries[d][c], q, fit->term[d][c]);
+            linear(keys[d][c], key, fit->term[d][c]);
+        }
+    for (int a = 0; a < 3; a++)
+        for (int b = 0; b < 3; b++)
+            for (int half = 0; half < 2; half++)
+                for (int i = 0; i <= V; i++)
+                    for (int j = 0; j <= V; j++) {
+                        int off = half * (D / 2);
+                        f->score[a][b][half][i][j] =
+                            dot_n(queries[a][i] + off, keys[b][j] + off, D / 2) / sqrt(D);
+                    }
+    for (int i = 0; i < V; i++)
+        project_value(f->base[i], fit->term[0][i], val, output);
+    for (int i = 0; i <= V; i++)
+        project_value(f->older[i], fit->term[2][i], val, output);
+    for (int i = 1; i < PAIRS; i++)
+        project_value(f->correction[i], fit->correction[i], val, output);
+}
+
+static void prepare_context(void) {
+    static int ready;
+    if (ready)
+        return;
+    Fit *fit = calloc(1, sizeof *fit);
+    if (!fit) {
+        perror("Daughter calibration");
+        exit(1);
+    }
+    int saved[T], prior_mode = mode;
+    memcpy(saved, ids, sizeof ids);
+    mode = EXACT;
+    for (int r = 0; r < N_SAMPLES; r++) {
+        for (int t = 0; t < LENGTH; t++)
+            ids[t] = samples[r][t];
+        first_layer(LENGTH);
+        for (int t = 0; t < LENGTH; t++)
+            normalize(fit->state[r][t], x[t]);
+    }
+    mode = prior_mode;
+    memcpy(ids, saved, sizeof ids);
+    fit_term(fit, 0);
+    fit_pairs(fit);
+    fit_term(fit, 1);
+    fit_term(fit, 2);
+    /*@PROJECTIONS@*/
+    free(fit);
+    ready = 1;
+}
+
+static int symbol_at(int t) { return t < 0 ? V : ids[t]; }
+
+static void context_head(int n, int index) {
+    const Context *f = &contexts[index];
+    for (int t = 0; t < n; t++) {
+        double a[T];
+        for (int j = 0; j <= t; j++) {
+            double s = f->pos[t * T + j];
+            for (int u = 0; u < 3; u++)
+                for (int b = 0; b < 3; b++) {
+                    int query = symbol_at(t - u);
+                    s += f->score[u][b][1][query][symbol_at(j - b)];
+                    if (j)
+                        s += f->score[u][b][0][query][symbol_at(j - b - 1)];
+                }
+            a[j] = s;
+        }
+        softmax(a, t + 1);
+        for (int j = 0; j <= t; j++) {
+            int c = ids[j], pair = pair_id[c][symbol_at(j - 1)];
+            const double *older = f->older[symbol_at(j - 2)];
+            for (int i = 0; i < D; i++)
+                add[t][i] += a[j] * (f->base[c][i] + f->correction[pair][i] + older[i]);
+        }
+    }
+}

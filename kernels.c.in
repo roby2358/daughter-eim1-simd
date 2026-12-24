@@ -129,10 +129,26 @@ static void predict(int n, const double *bias, const double *q, const double *ke
     }
 }
 
-static void forward(int n) {
+static void first_layer(int n) {
     for (int t = 0; t < n; t++)
         memcpy(x[t], embed[ids[t]], sizeof(Row));
-    /*@FORWARD@*/
+    /*@FIRST@*/
+}
+
+/*@CONTEXT@*/
+
+static void forward(int n) {
+    if (mode == COMBINED)
+        prepare_context();
+    first_layer(n);
+    if (mode == COMBINED) {
+        memset(add, 0, sizeof add);
+        for (int i = 0; i < 2; i++)
+            context_head(n, i);
+    } else {
+        /*@SECOND@*/
+    }
+    /*@OUTPUT@*/
 }
 
 static int push(int n, int id) {
