@@ -243,3 +243,10 @@ reference PyTorch port. See [OpenAI's EIM1 report](https://openai.com/index/surp
 The model card specifies no license for the weights. This repository
 excludes the weights, generated executable and upstream Python port.
 See [fetch.py](fetch.py) for the pinned revision and checksums.
+
+## License
+
+The original simulator code and documentation are available under the
+[MIT License](LICENSE). This license does not cover the upstream Daughter
+weights, vocabulary or Python port, including upstream material embedded
+in generated files.
