@@ -1,6 +1,18 @@
 # Daughter EIM1 SIMD
 
-Generate Chinese poetry on an x86-64 Linux CPU with AVX2. A single C
+How does Daughter decide what to copy when it writes Chinese poetry?
+This project reconstructs the EIM1 Daughter transformer in C, then
+replaces learned attention calculations with character groups, short
+history tables and explicit copy rules. You can inspect each change
+and see where its predictions diverge from the original.
+
+The most discrete version is a **hybrid neural-symbolic model**. We can
+trace where it retrieves information. The embeddings, both feed-forward
+networks and the vocabulary readout still carry learned computation.
+Our [first neuron interventions](DISCRETE.md#what-the-feed-forward-neurons-respond-to)
+found a clause-opening signal in both layers.
+
+On x86-64 Linux with AVX2, a single C
 executable runs the step-400 Daughter transformer. The first build downloads
 the pinned Python implementation, checkpoint and character vocabulary,
 verifies their SHA-256 hashes, and transpiles the model into C.
@@ -26,7 +38,18 @@ In the REPL, type a Chinese prompt, enter `~` to start from scratch,
 or type `/quit`. Each prompt starts a fresh poem. The program adds the
 initial `~` marker if needed and prints your prompt plus 80 sampled
 characters at temperature 0.85. The model recognizes 384 characters.
-It maps unknown characters to a shared symbol.
+It maps each unfamiliar Unicode character to the shared symbol ＊
+and excludes that symbol from sampling. Malformed UTF-8 is rejected.
+
+For reproducible generation on the same build and C runtime, try
+
+```sh
+./build/daughter --seed 42 --length 120 --temperature 0.7 "春風"
+```
+
+Length counts new characters and may be zero. Temperature must be
+positive and finite. These options also work when starting the REPL.
+The seed initializes one random stream for the session.
 
 Run `just clean` to remove the executable, generated files, cached model downloads and Python bytecode. The next build downloads the model again.
 
@@ -107,7 +130,33 @@ The comparison runs before temperature and unknown-character filtering.
 The program retains the original residuals, feed-forward layers,
 positional bias tables and joint vocabulary/copy softmax. It keeps
 the exact tables for calibration and comparison. The 16-group choice
-prioritizes inspecting the rules. It does not minimize executable size.
+prioritizes inspecting the rules. The [ex80 group sweep](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80#how-many-first-layer-groups)
+varied group count from 2 to 384 under seven exception budgets. Group
+count alone understates the complexity. Each contextual head also has
+6,443 observed pair corrections plus a fallback and 18 score tables of
+385 × 385 entries each.
+
+## Separate pointer and decoder changes
+
+Enter `/ablate 夢裏我還有多` or run `./build/daughter --ablate "夢裏我還有多"`.
+The exact model supplies the reference. All four rows below use the same
+combined attention heads. Only the two output decisions vary.
+
+| Configuration | Copy scores | Vocabulary correction | Top choice | TV from exact | Copy mass |
+|---|---|---|---:|---:|---:|
+| combined | Original | Off | 少 31.26% | 0.2563 | 0.44% |
+| pointer | Rules | Off | 少 31.16% | 0.2544 | 0.78% |
+| decoder | Original | On | 少 27.97% | 0.2106 | 0.49% |
+| discrete | Rules | On | 少 27.86% | 0.2092 | 0.87% |
+
+For this prefix the exact model favors 年 at 26.22%. Most of the
+reduction in total variation comes from the vocabulary correction.
+Every approximation still chooses 少. Other prefixes can behave differently.
+
+Copy mass sums the probabilities of source positions before duplicate
+characters are merged. Vocabulary mass is the remainder. A character
+can receive probability from both paths. They share a softmax, so
+changing vocabulary scores alone can move the copy mass too.
 
 ## Contextual lookup tables
 
@@ -226,9 +275,12 @@ cc -O2 -mavx2 -ffp-contract=off daughter.c repl.c -lm -o daughter
 
 The generated program uses four double-precision lanes for dot products.
 It follows the reference's two layers, paired-character keys, residual
-updates and joint softmax over vocabulary and copy positions. Every step
-recomputes the visible window. At 128 characters it retains the last 64
-before appending another character. [repl.c](repl.c) handles user input.
+updates and joint softmax over vocabulary and copy positions. Generation computes the prompt once,
+then processes each new position using cached keys, values and clause
+cues where needed. After 128 characters it retains the last 64, appends
+the next character and rebuilds that window. A fresh prompt also starts
+with an empty cache. The fixed-width SIMD kernels require AVX2 and a
+width divisible by eight so each key half fills whole four-double vectors. [repl.c](repl.c) handles user input.
 
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks

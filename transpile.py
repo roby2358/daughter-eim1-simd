@@ -14,6 +14,9 @@ def symbol(key):
 
 def constants(config, checkpoint):
     c = config["config"]
+    expected = dict(width=128, period=128, vocab=384, layers=2, heads=2)
+    if any(c.get(k) != v for k, v in expected.items()) or len(config["vocab"]) != 384:
+        raise ValueError("Only the step-400 Daughter architecture is supported")
     yield f"enum {{ D = {c['width']}, T = {c['period']}, V = {c['vocab']} }};"
     alphabet = ", ".join(json.dumps(ch, ensure_ascii=False) for ch in config["vocab"])
     yield f"static const char *const vocab[V] = {{{alphabet}}};"
@@ -22,9 +25,11 @@ def constants(config, checkpoint):
     for key, item in header.items():
         if key == "__metadata__":
             continue
-        if item["dtype"] != "F32":
-            raise ValueError(key)
+        columns = 384 if key in {"bias", "descriptors", "input.word", "output.word"} else 128
         start, end = item["data_offsets"]
+        if (item["dtype"] != "F32" or item["shape"] != [128, columns]
+                or end - start != 128 * columns * 4):
+            raise ValueError(f"Unsupported tensor layout for {key}")
         values = struct.unpack_from(
             f"<{(end - start) // 4}f", checkpoint, offset + start
         )
@@ -107,9 +112,9 @@ def lower(source, config):
     for target, expr, env in assignments(methods["forward"].body, {"c": config}):
         if target == "(h, add)":
             forward.append(
-                "    prepare_attention(n);"
+                "    prepare_attention(n, begin);"
                 if env["l"]
-                else "    memset(add, 0, sizeof add);"
+                else "    clear_attention(n, begin);"
             )
         elif target == "a":
             q, k, position = score_args(expr, env, scores)
@@ -118,22 +123,22 @@ def lower(source, config):
             if env["l"] == 0:
                 i = env["i"]
                 init.append(f"    compile_head({i}, {q}, {k}, {v}, {o});")
-                forward.append(f"    table_head(n, {i}, {position});")
+                forward.append(f"    table_head(n, begin, {i}, {position});")
             else:
                 projections.append(
                     f"    compile_context({env['i']}, fit, {q}, {k}, {v}, {o}, {position});"
                 )
-                forward.append(f"    head(n, {q}, {k}, {v}, {o}, {position});")
+                forward.append(f"    head(n, begin, {env['i']}, {q}, {k}, {v}, {o}, {position});")
         elif target == "act":
             (first,) = weights(expr, env)
         elif target == "x" and list(weights(expr, env)):
             (second,) = weights(expr, env)
-            forward.append(f"    feedforward(n, {first}, {second});")
+            forward.append(f"    feedforward(n, begin, {first}, {second});")
         elif target == "logits":
             (bias,) = weights(expr, env)
         elif target == "both":
             q, k, position = score_args(expr, env, scores)
-            forward.append(f"    predict(n, {bias}, {q}, {k}, {position});")
+            forward.append(f"    predict(n, begin, flags, {bias}, {q}, {k}, {position});")
     if (
         len(init) != 2 + config["heads"]
         or len(forward) != config["layers"] * (2 + config["heads"]) + 1
@@ -147,7 +152,7 @@ def lower(source, config):
         "SECOND": forward[4:7],
         "FINISH": forward[7:8],
         "OUTPUT": forward[8:],
-        "CALIBRATE": [f"if (mode == DISCRETE) prepare_pointer({q}, {k}, {position});"],
+        "CALIBRATE": [f"if (flags) prepare_pointer({q}, {k}, {position});"],
         "PROJECTIONS": projections,
     }
 

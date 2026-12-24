@@ -16,9 +16,9 @@ static int delimiter(int c) {
            !strcmp(vocab[c], "？") || !strcmp(vocab[c], "\n");
 }
 
-static void prepare_features(int n) {
-    int start = -1;
-    for (int t = 0; t < n; t++) {
+static void prepare_features(int n, int begin) {
+    int start = begin ? cues[begin - 1].start : -1;
+    for (int t = begin; t < n; t++) {
         if (delimiter(ids[t]))
             start = t;
         ContextRule *r = &cues[t];
@@ -111,7 +111,7 @@ static void fit_field(int i, int *index, double *residual, int n_scores) {
     n = 0;
     for (int r = 0; r < N_SAMPLES; r++) {
         load_sample(r);
-        prepare_features(LENGTH);
+        prepare_features(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++)
             for (int j = 0; j <= t; j++) {
                 int f[FIELDS];
@@ -136,13 +136,13 @@ static void fit_decoder(void) {
     for (int r = 0; r < N_SAMPLES; r++) {
         Row original[LENGTH];
         load_sample(r);
-        prepare_features(LENGTH);
+        prepare_features(LENGTH, 0);
         mode = EXACT;
-        layers(LENGTH);
+        layers(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++)
             normalize(original[t], x[t]);
         mode = COMBINED;
-        layers(LENGTH);
+        layers(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++) {
             int g = cues[t].topic;
             if (g == GROUPS)
@@ -170,11 +170,11 @@ static void prepare_pointer(const double *q, const double *key, const double *po
     mode = EXACT;
     for (int r = 0; r < N_SAMPLES; r++) {
         load_sample(r);
-        layers(LENGTH);
+        layers(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++) {
             double s[LENGTH];
             normalize(h[t], x[t]);
-            scores(s, t, q, key, pos);
+            scores(s, pointer_keys, t, q, key, pos);
             for (int j = 0; j <= t; j++)
                 residual[n++] = s[j] - pos[t * T + j];
         }

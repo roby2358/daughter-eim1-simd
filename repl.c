@@ -2,6 +2,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+
+static int length = 80;
+static double temperature = 0.85;
+
+static int valid_utf8(const char *text) {
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p) {
+        unsigned c = *p++;
+        if (c < 128)
+            continue;
+        if (c < 0xc2 || c > 0xf4)
+            return 0;
+        int count = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+        unsigned code = c & (0x3f >> count);
+        for (int i = 0; i < count; i++) {
+            if ((*p & 0xc0) != 0x80)
+                return 0;
+            code = (code << 6) | (*p++ & 0x3f);
+        }
+        if ((count == 2 && code < 0x800) || (count == 3 && code < 0x10000) ||
+            (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff)
+            return 0;
+    }
+    return 1;
+}
 
 static const char *random_prompt(void) {
     static const char *const prompts[] = {
@@ -11,7 +39,7 @@ static const char *random_prompt(void) {
     return prompts[rand() % (sizeof prompts / sizeof prompts[0])];
 }
 
-enum Action { GENERATE, COMPARE, INSPECT };
+enum Action { GENERATE, COMPARE, INSPECT, ABLATE };
 
 static void run_prompt(const char *prompt, enum Action action) {
     if (*prompt == '~')
@@ -21,41 +49,73 @@ static void run_prompt(const char *prompt, enum Action action) {
         exit(1);
     text[0] = '~';
     strcpy(text + 1, prompt);
-    if (action != GENERATE) {
-        if (action == INSPECT)
-            daughter_inspect(text, stdout);
-        else
-            daughter_compare(text, stdout);
-        free(text);
-        return;
+    static void (*const report[])(const char *, FILE *) = {
+        [COMPARE] = daughter_compare, [INSPECT] = daughter_inspect, [ABLATE] = daughter_ablate
+    };
+    if (action == GENERATE) {
+        fputs(prompt, stdout);
+        daughter_generate(text, stdout, length, temperature);
+        putchar('\n');
+    } else {
+        report[action](text, stdout);
     }
-    fputs(prompt, stdout);
-    daughter_generate(text, stdout);
     free(text);
-    putchar('\n');
+}
+
+static int usage(void) {
+    fputs("Usage: daughter [--mode NAME] [--length N] [--temperature T] [--seed N] "
+          "[prompt | --compare PROMPT | --ablate PROMPT]\n", stderr);
+    return 2;
 }
 
 int main(int argc, char **argv) {
-    daughter_init();
-    if (argc == 2 && (!strcmp(argv[1], "--mode") || !strcmp(argv[1], "--compare"))) {
-        fputs("Missing argument\n", stderr);
-        return 2;
-    }
-    if (argc >= 3 && !strcmp(argv[1], "--mode")) {
-        if (!daughter_mode(argv[2])) {
-            fputs("Unknown mode\n", stderr);
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    unsigned seed = (unsigned)(now.tv_sec ^ now.tv_nsec);
+    for (int i = 1; i < argc; i++)
+        if (!valid_utf8(argv[i])) {
+            fputs("Invalid UTF-8\n", stderr);
             return 2;
+        }
+    while (argc > 1 && !strncmp(argv[1], "--", 2)) {
+        const char *opt = argv[1];
+        if (argc < 3)
+            return usage();
+        const char *value = argv[2];
+        char *end;
+        errno = 0;
+        if (!strcmp(opt, "--mode")) {
+            if (!daughter_mode(value))
+                return usage();
+        } else if (!strcmp(opt, "--temperature")) {
+            temperature = strtod(value, &end);
+            if (errno || *end || !isfinite(temperature) || temperature <= 0)
+                return usage();
+        } else if (!strcmp(opt, "--length") || !strcmp(opt, "--seed")) {
+            unsigned long number = strtoul(value, &end, 10);
+            if (errno || *end || *value < '0' || *value > '9' || number > UINT_MAX)
+                return usage();
+            if (!strcmp(opt, "--seed"))
+                seed = number;
+            else if (number <= INT_MAX)
+                length = number;
+            else
+                return usage();
+        } else {
+            break;
         }
         argv += 2;
         argc -= 2;
     }
-    if (argc == 3 && !strcmp(argv[1], "--compare")) {
-        run_prompt(argv[2], COMPARE);
+    daughter_init();
+    srand(seed);
+    if (argc == 3 && (!strcmp(argv[1], "--compare") || !strcmp(argv[1], "--ablate"))) {
+        run_prompt(argv[2], !strcmp(argv[1], "--compare") ? COMPARE : ABLATE);
         return 0;
     }
-    if (argc >= 3 && !strcmp(argv[1], "--check")) {
+    if (argc >= 3 && (!strcmp(argv[1], "--check") || !strcmp(argv[1], "--check-steps"))) {
         for (int i = 2; i < argc; i++)
-            if (daughter_check(argv[i], stdout))
+            if (daughter_check(argv[i], stdout, !strcmp(argv[1], "--check-steps")))
                 return 1;
         return 0;
     }
@@ -65,31 +125,32 @@ int main(int argc, char **argv) {
                 return 1;
         return 0;
     }
-    struct timespec now;
-    timespec_get(&now, TIME_UTC);
-    srand((unsigned)(now.tv_sec ^ now.tv_nsec));
     if (argc == 2) {
         run_prompt(*argv[1] ? argv[1] : random_prompt(), GENERATE);
         return 0;
     }
-    if (argc != 1) {
-        fputs("Usage: daughter [--mode NAME] [prompt] or daughter --compare PROMPT\n", stderr);
-        return 1;
-    }
+    if (argc != 1)
+        return usage();
     char *line = NULL;
     size_t size = 0;
     puts("Daughter · Enter a Chinese prompt, ~ for a new poem, or /help.");
     for (;;) {
         printf("> ");
         fflush(stdout);
-        if (getline(&line, &size, stdin) < 0)
+        ssize_t bytes = getline(&line, &size, stdin);
+        if (bytes < 0)
             break;
+        if (memchr(line, 0, bytes) || !valid_utf8(line)) {
+            puts("+ Invalid UTF-8 or embedded NUL.");
+            continue;
+        }
         line[strcspn(line, "\r\n")] = 0;
         if (!strcmp(line, "/quit"))
             break;
         if (!strcmp(line, "/help")) {
             puts("+ /mode exact|corrected|combined|discrete   Select attention mode");
             puts("+ /inspect PROMPT   Show discrete clause and theme rules");
+            puts("+ /ablate PROMPT   Isolate pointer and decoder changes");
             puts("+ /compare PROMPT   Compare next-character choices");
             puts("+ /groups   First-layer groups   /groups uniform   Recent-context groups");
             puts("+ /quit   Exit");
@@ -108,6 +169,10 @@ int main(int argc, char **argv) {
         }
         if (!strncmp(line, "/inspect ", 9)) {
             run_prompt(line + 9, INSPECT);
+            continue;
+        }
+        if (!strncmp(line, "/ablate ", 8)) {
+            run_prompt(line + 8, ABLATE);
             continue;
         }
         if (!strncmp(line, "/compare ", 9)) {

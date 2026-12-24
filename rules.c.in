@@ -68,10 +68,10 @@ static void compile_head(int index, const double *q, const double *key, const do
     derive(index);
 }
 
-static void table_head(int n, int index, const double *pos) {
+static void table_head(int n, int begin, int index, const double *pos) {
     const Exact *e = &tables[index];
     const Means *m = &means[index];
-    for (int t = 0; t < n; t++) {
+    for (int t = begin; t < n; t++) {
         int q = ids[t];
         double a[T];
         for (int j = 0; j <= t; j++) {

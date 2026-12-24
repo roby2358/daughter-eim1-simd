@@ -248,7 +248,9 @@ Run `just notebook` to inspect differences across the cached passages.
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use both original feed-forward networks. The last comparison
-changes the pointer and decoder together. See the [benchmark procedure](README.md#rebuild-the-comparison)
+changes the pointer and decoder together. Use
+[`/ablate`](README.md#separate-pointer-and-decoder-changes) to vary
+each independently on your own prefix. See the [benchmark procedure](README.md#rebuild-the-comparison)
 for the sampling and disagreement measurements.
 
 ## What each matrix maps from and to
@@ -380,3 +382,52 @@ Finally, `position.0`, `position.1`, `position.2` and `bias` are
 two-dimensional arrays that the program indexes and adds. They do
 not multiply the state. RMS normalization uses a vector's dot product
 with itself to determine its scale. It has no learned projection matrix.
+
+## What the feed-forward neurons respond to
+
+The clearest signal we found was **the first character of a clause**.
+Layer 0 unit 33 and layer 1 unit 78 activate more strongly at openings.
+The association survives a comparison of the same character in different
+positions. We also found two apparent repetition signals that almost
+vanish under that check.
+
+Run `just cc-features` with PyTorch and safetensors installed.
+[The probe](probe_ff.py) runs the original Python model. It selects
+one of 128 ReLU units per layer and feature by the largest absolute
+Pearson correlation on the first 512 calibration sequences. It measures
+the selected units on the remaining 256 sequences. This split holds
+out examples from neuron selection only. All 768 sequences came from
+Daughter itself.
+
+| Current character | Layer / unit | Held-out r | Within character r | TV when present | TV when absent | Control TV when present |
+|---|---|---:|---:|---:|---:|---:|
+| Clause opening | 0 / 33 | .338 | .526 | .00983 | .00341 | .00245 |
+| Clause opening | 1 / 78 | .520 | .556 | .00853 | .00156 | .00318 |
+| Repeated | 0 / 85 | .197 | .007 | .00569 | .00329 | .00265 |
+| Repeated | 1 / 58 | .200 | .006 | .00703 | .00357 | .00288 |
+| 我你妳她們他 | 0 / 85 | .697 | — | .01130 | .00273 | .00227 |
+| 我你妳她們他 | 1 / 58 | .650 | — | .01629 | .00247 | .00519 |
+
+An opening immediately follows ~, ，, 。, ！, ？ or a newline.
+A repeat appeared earlier in the same sequence. We exclude delimiters,
+spaces and unknowns as query positions. The final feature is the uniform
+group containing 我. To control for identity we subtract each character's
+mean from both activation and feature before computing the correlation.
+Group membership is constant within a character, so that test is undefined
+for the last two rows.
+
+**Intervention.** We zero the selected unit's output column at every
+position and rerun the model. TV is the mean total variation between
+the original and intervened next-character distributions. For each row
+we also silence one control unit chosen from the less correlated half
+of the layer, matching the root mean square size of its residual
+contribution as closely as possible.
+
+The opening units affect predictions disproportionately at openings.
+Silencing them everywhere also changes the history available to later
+positions. These results leave open which predictions depend directly
+on the current unit and which depend on earlier writes. The repetition
+result illustrates why that distinction matters. The same two units
+also respond to the pronoun group, and character identity accounts for
+nearly all of their observed repetition correlation. Other units or
+combinations of units could still encode repetition.

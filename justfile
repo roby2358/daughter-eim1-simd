@@ -34,3 +34,6 @@ benchmark: build
 
 notebook:
     uv run --isolated --with marimo==0.26.1 --with plotly==7.3.0 marimo edit simulations.py
+
+cc-features: transpile
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 probe_ff.py

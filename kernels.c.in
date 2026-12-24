@@ -1,4 +1,4 @@
-// Daughter step 400. Recompute the entire causal window on every step.
+// Daughter step 400. A new prompt or window shift invalidates every cached position.
 #include "daughter.h"
 #include <math.h>
 #include <stdio.h>
@@ -6,9 +6,13 @@
 #include <string.h>
 
 /*@CONSTANTS@*/
+_Static_assert(D % 8 == 0, "Split keys require four doubles per SIMD lane group");
+enum { COPY_RULES = 1, DECODER_RULES = 2, BOTH_RULES = COPY_RULES | DECODER_RULES };
 typedef double Row[D];
 typedef double Four __attribute__((vector_size(32)));
-static Row embed[V], readout[V], x[T], h[T], add[T], k[T], v[T];
+static Row embed[V], readout[V], x[T], h[T], add[T];
+static Row head_keys[2][T], head_values[2][T], pointer_keys[T];
+static double copy_mass;
 static int ids[T];
 static double lp[T][V];
 
@@ -60,7 +64,7 @@ static void embeddings(Row *table, const double *word, const double *meaning,
 }
 
 // The first half of each key belongs to the previous position.
-static void scores(double *out, int t, const double *q, const double *key, const double *pos) {
+static void scores(double *out, Row *k, int t, const double *q, const double *key, const double *pos) {
     Row query;
     linear(query, q, h[t]);
     linear(k[t], key, h[t]);
@@ -75,24 +79,24 @@ static void scores(double *out, int t, const double *q, const double *key, const
 
 /*@RULES@*/
 
-static void head(int n, const double *q, const double *key, const double *value,
+static void head(int n, int begin, int index, const double *q, const double *key, const double *value,
                  const double *output, const double *pos) {
-    for (int t = 0; t < n; t++) {
+    for (int t = begin; t < n; t++) {
         Row a, mix = {0}, result;
-        scores(a, t, q, key, pos);
+        scores(a, head_keys[index], t, q, key, pos);
         softmax(a, t + 1);
-        linear(v[t], value, h[t]);
+        linear(head_values[index][t], value, h[t]);
         for (int j = 0; j <= t; j++)
             for (int i = 0; i < D; i++)
-                mix[i] += a[j] * v[j][i];
+                mix[i] += a[j] * head_values[index][j][i];
         linear(result, output, mix);
         for (int i = 0; i < D; i++)
             add[t][i] += result[i];
     }
 }
 
-static void feedforward(int n, const double *first, const double *second) {
-    for (int t = 0; t < n; t++) {
+static void feedforward(int n, int begin, const double *first, const double *second) {
+    for (int t = begin; t < n; t++) {
         Row act, result;
         for (int i = 0; i < D; i++)
             x[t][i] += add[t][i];
@@ -107,54 +111,61 @@ static void feedforward(int n, const double *first, const double *second) {
     }
 }
 
-static void prepare_attention(int n) {
-    memset(add, 0, sizeof add);
-    for (int t = 0; t < n; t++)
+static void clear_attention(int n, int begin) {
+    memset(add + begin, 0, (n - begin) * sizeof *add);
+}
+
+static void prepare_attention(int n, int begin) {
+    clear_attention(n, begin);
+    for (int t = begin; t < n; t++)
         normalize(h[t], x[t]);
 }
 
-static void prepare_features(int n);
+static void prepare_features(int n, int begin);
 static void apply_theme(double *out, int t);
 static void discrete_scores(double *out, int t, const double *pos);
 
-static void predict(int n, const double *bias, const double *q, const double *key,
+static void predict(int n, int begin, int flags, const double *bias, const double *q, const double *key,
                     const double *position) {
-    for (int t = 0; t < n; t++) {
+    for (int t = begin; t < n; t++) {
         double both[V + T], copied[V] = {0};
         normalize(h[t], x[t]);
         for (int i = 0; i < V; i++)
             both[i] = dot(h[t], readout[i]) + bias[t * V + i];
-        if (mode == DISCRETE)
+        if (flags & COPY_RULES)
             discrete_scores(both + V, t, position);
         else
-            scores(both + V, t, q, key, position);
-        if (mode == DISCRETE)
+            scores(both + V, pointer_keys, t, q, key, position);
+        if (flags & DECODER_RULES)
             apply_theme(both, t);
         softmax(both, V + t + 1);
-        for (int j = 0; j <= t; j++)
+        copy_mass = 0;
+        for (int j = 0; j <= t; j++) {
             copied[ids[j]] += both[V + j];
+            copy_mass += both[V + j];
+        }
         for (int i = 0; i < V; i++)
             lp[t][i] = log(both[i] + copied[i]);
     }
 }
 
-static void first_layer(int n) {
-    for (int t = 0; t < n; t++)
+static void first_layer(int n, int begin) {
+    for (int t = begin; t < n; t++)
         memcpy(x[t], embed[ids[t]], sizeof(Row));
     /*@FIRST@*/
 }
 
 /*@CONTEXT@*/
 
-static void layers(int n) {
+static void layers(int n, int begin) {
     int contextual = mode >= COMBINED;
     if (contextual)
         prepare_context();
-    first_layer(n);
+    first_layer(n, begin);
     if (contextual) {
-        memset(add, 0, sizeof add);
+        clear_attention(n, begin);
         for (int i = 0; i < 2; i++)
-            context_head(n, i);
+            context_head(n, begin, i);
     } else {
         /*@SECOND@*/
     }
@@ -163,15 +174,21 @@ static void layers(int n) {
 
 /*@POINTER@*/
 
-static void forward(int n) {
+static void forward_range(int n, int begin, int flags) {
     /*@CALIBRATE@*/
-    layers(n);
-    if (mode == DISCRETE)
-        prepare_features(n);
+    layers(n, begin);
+    if (flags)
+        prepare_features(n, begin);
     /*@OUTPUT@*/
 }
 
-static int push(int n, int id) {
+static void forward(int n, int begin) {
+    forward_range(n, begin, mode == DISCRETE ? BOTH_RULES : 0);
+}
+
+// Positions before begin remain valid unless the left half was dropped.
+static int push(int n, int id, int *begin) {
+    *begin = n == T ? 0 : n;
     if (n == T) {
         memmove(ids, ids + T / 2, sizeof(ids) / 2);
         n = T / 2;
@@ -180,7 +197,7 @@ static int push(int n, int id) {
     return n + 1;
 }
 
-static int encode(const char *s) {
+static int encode(const char *s, int stepwise) {
     int n = 0;
     while (*s) {
         const char *start = s++;
@@ -193,15 +210,21 @@ static int encode(const char *s) {
                 id = i;
                 break;
             }
-        n = push(n, id);
+        int begin;
+        n = push(n, id, &begin);
+        if (stepwise)
+            forward(n, begin);
     }
     return n;
 }
 
-static int sample(double *logp) {
+static int sample(double *logp, double temperature) {
     logp[1] = -INFINITY;
+    double peak = logp[0];
+    for (int i = 1; i < V; i++)
+        peak = fmax(peak, logp[i]);
     for (int i = 0; i < V; i++)
-        logp[i] /= 0.85;
+        logp[i] = (logp[i] - peak) / temperature;
     softmax(logp, V);
     double u = rand() / (RAND_MAX + 1.0);
     for (int i = 0; i < V; i++)
@@ -218,54 +241,80 @@ void daughter_init(void) {
     /*@INIT@*/
 }
 
-int daughter_check(const char *prompt, FILE *out) {
-    int n = encode(prompt);
+int daughter_check(const char *prompt, FILE *out, int stepwise) {
+    int n = encode(prompt, stepwise);
     if (!n)
         return 1;
-    forward(n);
+    if (!stepwise)
+        forward(n, 0);
     return fwrite(lp, sizeof(lp[0]), n, out) != (size_t)n;
 }
 
-void daughter_generate(const char *prompt, FILE *out) {
-    int n = encode(prompt);
-    for (int i = 0; n && i < 80; i++) {
-        forward(n);
-        int id = sample(lp[n - 1]);
+void daughter_generate(const char *prompt, FILE *out, int length, double temperature) {
+    int n = encode(prompt, 0);
+    int begin = 0;
+    for (int i = 0; n && i < length; i++) {
+        forward(n, begin);
+        int id = sample(lp[n - 1], temperature);
         fputs(vocab[id], out);
-        n = push(n, id);
+        n = push(n, id, &begin);
     }
 }
 
+static void report(FILE *out, const char *label, int t, double *ref, int mass) {
+    int best = 0;
+    double tv = 0;
+    for (int c = 0; c < V; c++) {
+        if (lp[t][c] > lp[t][best])
+            best = c;
+        double p = exp(lp[t][c]);
+        if (mode == EXACT)
+            ref[c] = p;
+        tv += fabs(p - ref[c]) / 2;
+    }
+    fprintf(out, "+ %-10s %-9s %6.2f%%   TV %.4f", label, display(best),
+            100 * exp(lp[t][best]), tv);
+    if (mass)
+        fprintf(out, "   copy %6.2f%%   vocab %6.2f%%", 100 * copy_mass, 100 * (1 - copy_mass));
+    fputc('\n', out);
+}
+
 void daughter_compare(const char *prompt, FILE *out) {
-    int save = mode, n = encode(prompt);
+    int save = mode, n = encode(prompt, 0);
     if (!n)
         return;
     double ref[V];
-    for (mode = 0; mode < MODE_COUNT; mode++) {
-        forward(n);
-        int best = 0;
-        double tv = 0;
-        for (int c = 0; c < V; c++) {
-            if (lp[n - 1][c] > lp[n - 1][best])
-                best = c;
-            double p = exp(lp[n - 1][c]);
-            if (!mode)
-                ref[c] = p;
-            tv += fabs(p - ref[c]) / 2;
-        }
-        fprintf(out, "+ %-10s %-9s %6.2f%%   TV %.4f\n", modes[mode], display(best),
-                100 * exp(lp[n - 1][best]), tv);
+    for (mode = EXACT; mode < MODE_COUNT; mode++) {
+        forward(n, 0);
+        report(out, modes[mode], n - 1, ref, 0);
+    }
+    mode = save;
+}
+
+void daughter_ablate(const char *prompt, FILE *out) {
+    static const char *const names[] = {"combined", "pointer", "decoder", "discrete"};
+    int save = mode, n = encode(prompt, 0);
+    if (!n)
+        return;
+    double ref[V];
+    mode = EXACT;
+    forward(n, 0);
+    report(out, "exact", n - 1, ref, 1);
+    mode = COMBINED;
+    for (int flags = 0; flags <= BOTH_RULES; flags++) {
+        forward_range(n, 0, flags);
+        report(out, names[flags], n - 1, ref, 1);
     }
     mode = save;
 }
 
 // Show the actual residual contributions without changing the generation mode.
 void daughter_inspect(const char *prompt, FILE *out) {
-    int saved = mode, n = encode(prompt);
+    int saved = mode, n = encode(prompt, 0);
     if (!n)
         return;
     mode = DISCRETE;
-    forward(n);
+    forward(n, 0);
     mode = saved;
     int t = n - 1, g = cues[t].topic;
     fprintf(out, "+ Discrete rules | current slot %d | predicting slot %d\n",
@@ -300,14 +349,15 @@ void daughter_inspect(const char *prompt, FILE *out) {
 // Paired sampling for the notebook. Use the same independent Gumbel draws
 // for each model at a given step, even after their histories diverge.
 int daughter_rollout(const char *prompt, FILE *in, FILE *out) {
-    int n = encode(prompt);
+    int n = encode(prompt, 0);
     if (!n)
         return 1;
+    int begin = 0;
     for (int step = 0; step < 64; step++) {
         double noise[V], high = -INFINITY;
         if (fread(noise, sizeof(double), V, in) != V)
             return 1;
-        forward(n);
+        forward(n, begin);
         unsigned short best = 0;
         for (int c = 0; c < V; c++) {
             double score = lp[n-1][c] / 0.85 + noise[c];
@@ -318,7 +368,7 @@ int daughter_rollout(const char *prompt, FILE *in, FILE *out) {
         }
         if (fwrite(&best, sizeof best, 1, out) != 1)
             return 1;
-        n = push(n, best);
+        n = push(n, best, &begin);
     }
     return 0;
 }

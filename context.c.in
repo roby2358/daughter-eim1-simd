@@ -110,7 +110,7 @@ static void prepare_context(void) {
     mode = EXACT;
     for (int r = 0; r < N_SAMPLES; r++) {
         load_sample(r);
-        first_layer(LENGTH);
+        first_layer(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++)
             normalize(fit->state[r][t], x[t]);
     }
@@ -127,9 +127,9 @@ static void prepare_context(void) {
 
 static int symbol_at(int t) { return t < 0 ? V : ids[t]; }
 
-static void context_head(int n, int index) {
+static void context_head(int n, int begin, int index) {
     const Context *f = &contexts[index];
-    for (int t = 0; t < n; t++) {
+    for (int t = begin; t < n; t++) {
         double a[T];
         for (int j = 0; j <= t; j++) {
             double s = f->pos[t * T + j];
