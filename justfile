@@ -1,0 +1,30 @@
+set quiet
+set positional-arguments
+
+build: transpile
+    #!/bin/sh
+    set -eu
+    set -- -O2 -mavx2 -ffp-contract=off -Wall -Wextra -Ibuild build/daughter.c repl.c -lm -o build/daughter
+    if command -v cc >/dev/null; then
+        cc "$@"
+    else
+        uv tool run --from ziglang==0.14.1 python -m ziglang cc "$@"
+    fi
+
+transpile:
+    python3 transpile.py
+
+repl: build
+    ./build/daughter
+
+poem prompt="" mode="exact": build
+    ./build/daughter --mode "$2" "$1"
+
+test: build
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest discover -s test -p '*.py'
+
+clean:
+    rm -rf -- build __pycache__ test/__pycache__
+
+compare prompt="夢裏我還有多": build
+    ./build/daughter --compare "$1"

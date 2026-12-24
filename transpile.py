@@ -1,0 +1,189 @@
+"""Specialize the pinned Daughter Python program into standalone SIMD C."""
+
+import ast
+import json
+import struct
+from pathlib import Path
+
+from fetch import fetch
+
+
+def symbol(key):
+    return "w_" + key.replace(".", "_")
+
+
+def constants(config, checkpoint):
+    c = config["config"]
+    yield f"enum {{ D = {c['width']}, T = {c['period']}, V = {c['vocab']} }};"
+    alphabet = ", ".join(json.dumps(ch, ensure_ascii=False) for ch in config["vocab"])
+    yield f"static const char *const vocab[V] = {{{alphabet}}};"
+    offset = 8 + int.from_bytes(checkpoint[:8], "little")
+    header = json.loads(checkpoint[8:offset])
+    for key, item in header.items():
+        if key == "__metadata__":
+            continue
+        if item["dtype"] != "F32":
+            raise ValueError(key)
+        start, end = item["data_offsets"]
+        values = struct.unpack_from(
+            f"<{(end - start) // 4}f", checkpoint, offset + start
+        )
+        yield f"static const double {symbol(key)}[] = {{"
+        for i in range(0, len(values), 8):
+            yield "    " + ", ".join(x.hex() for x in values[i : i + 8]) + ","
+        yield "};"
+
+
+def resolve(node, env):
+    """Only evaluate strings, indices and simple names in the model's graph."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return env[node.id]
+    if isinstance(node, ast.Subscript):
+        return resolve(node.value, env)[resolve(node.slice, env)]
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(resolve(part, env)) for part in node.values)
+    if isinstance(node, ast.FormattedValue):
+        return resolve(node.value, env)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return resolve(node.left, env) + resolve(node.right, env)
+    raise ValueError(ast.dump(node))
+
+
+def weights(expr, env):
+    # Depth-first order preserves the order of operands in matrix products.
+    if isinstance(expr, ast.Subscript) and ast.unparse(expr.value) == "W":
+        yield symbol(resolve(expr.slice, env))
+        return
+    for child in ast.iter_child_nodes(expr):
+        yield from weights(child, env)
+
+
+def assignments(body, env):
+    """Unroll the source's range(c[...]) loops, skipping diagnostic cache writes."""
+    for node in body:
+        if isinstance(node, ast.For):
+            if ast.unparse(node.iter.func) != "range":
+                raise ValueError("Expected a fixed range")
+            for index in range(resolve(node.iter.args[0], env)):
+                yield from assignments(node.body, {**env, node.target.id: index})
+        elif isinstance(node, ast.Assign):
+            target = ast.unparse(node.targets[0])
+            if target == "n":
+                env[target] = resolve(node.value, env)
+            yield target, node.value, env
+
+
+def score_args(expr, env, scores):
+    (call,) = [
+        node
+        for node in ast.walk(expr)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "self._scores"
+    ]
+    _, name, index = call.args
+    local = dict(env, name=resolve(name, env), index=resolve(index, env))
+    return list(weights(scores, local))
+
+
+def lower(source, config):
+    """Map Daughter's fused operations onto the C kernels."""
+    (cls,) = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.ClassDef) and node.name == "Daughter"
+    ]
+    methods = {
+        node.name: node for node in cls.body if isinstance(node, ast.FunctionDef)
+    }
+    init, forward = [], []
+    tables = {"self.embed": "embed", "self.unembed": "readout"}
+    for target, expr, env in assignments(methods["__init__"].body, {}):
+        if target in tables:
+            args = ", ".join(weights(expr, env))
+            init.append(f"    embeddings({tables[target]}, {args});")
+
+    scores = methods["_scores"]
+    for target, expr, env in assignments(methods["forward"].body, {"c": config}):
+        if target == "(h, add)":
+            forward.append(
+                "    prepare_attention(n);"
+                if env["l"]
+                else "    memset(add, 0, sizeof add);"
+            )
+        elif target == "a":
+            q, k, position = score_args(expr, env, scores)
+        elif target == "add":
+            v, o = weights(expr, env)
+            if env["l"] == 0:
+                i = env["i"]
+                init.append(f"    compile_head({i}, {q}, {k}, {v}, {o});")
+                forward.append(f"    table_head(n, {i}, {position});")
+            else:
+                forward.append(f"    head(n, {q}, {k}, {v}, {o}, {position});")
+        elif target == "act":
+            (first,) = weights(expr, env)
+        elif target == "x" and list(weights(expr, env)):
+            (second,) = weights(expr, env)
+            forward.append(f"    feedforward(n, {first}, {second});")
+        elif target == "logits":
+            (bias,) = weights(expr, env)
+        elif target == "both":
+            q, k, position = score_args(expr, env, scores)
+            forward.append(f"    predict(n, {bias}, {q}, {k}, {position});")
+    if (
+        len(init) != 2 + config["heads"]
+        or len(forward) != config["layers"] * (2 + config["heads"]) + 1
+    ):
+        raise ValueError("Unrecognized Daughter graph")
+    return "\n".join(init), "\n".join(forward)
+
+
+def rules():
+    """Emit the two frozen partitions and sparse exception masks as C data."""
+    data = json.loads(Path("groups.json").read_text())
+    groups = [data[key] for key in ("frequency", "uniform")]
+    lines = []
+    for name, field, size, limit in [
+        ("labels", "labels", "V", 41),
+        ("pair_exception", "pairs", "V * V", 384**2),
+        ("value_exception", "characters", "V", 384),
+    ]:
+        lines.append(f"static const unsigned char {name}[2][{size}] = {{")
+        for group in groups:
+            entries = group[field]
+            if any(type(i) is not int or not 0 <= i < limit for i in entries):
+                raise ValueError(field)
+            if field == "labels":
+                if len(entries) != 384 or set(entries) != set(range(41)):
+                    raise ValueError(field)
+                cells = list(map(str, entries))
+            else:
+                cells = [f"[{i}]=1" for i in sorted(set(entries))]
+            lines.append("{")
+            for i in range(0, len(cells), 12):
+                lines.append(",".join(cells[i : i + 12]) + ",")
+            lines.append("},")
+        lines.append("};")
+    return Path("rules.c.in").read_text().replace("/*@GROUPS@*/", "\n".join(lines))
+
+
+def main():
+    config = json.loads(fetch("config.json"))
+    init, forward = lower(fetch("daughter.py"), config["config"])
+    checkpoint = fetch("model.safetensors")
+    template = Path("kernels.c.in").read_text().replace("/*@RULES@*/", rules())
+    template = template.replace("    /*@INIT@*/", init).replace(
+        "    /*@FORWARD@*/", forward
+    )
+    before, after = template.split("/*@CONSTANTS@*/")
+    with Path("build/daughter.c").open("w") as out:
+        out.write(before)
+        for line in constants(config, checkpoint):
+            print(line, file=out)
+        out.write(after)
+    Path("build/daughter.h").write_text(Path("daughter.h.in").read_text())
+
+
+if __name__ == "__main__":
+    main()

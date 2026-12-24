@@ -1,0 +1,9 @@
+#pragma once
+#include <stdio.h>
+
+void daughter_init(void);
+void daughter_generate(const char *prompt, FILE *out);
+int daughter_check(const char *prompt, FILE *out);
+int daughter_mode(const char *name);
+void daughter_groups(FILE *out);
+void daughter_compare(const char *prompt, FILE *out);

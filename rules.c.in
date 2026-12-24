@@ -1,0 +1,128 @@
+// Fixed ex80 assignments. Numerical rules are derived from the pinned model.
+enum { GROUPS = 41, SCORE_RULES = GROUPS * GROUPS * 2 };
+typedef struct {
+    double left[V][V], right[V][V];
+    Row values[V];
+} Exact;
+typedef struct {
+    double left[SCORE_RULES], right[SCORE_RULES];
+    Row values[GROUPS];
+} Means;
+static Exact tables[2];
+static Means means[2][2];
+/*@GROUPS@*/
+enum Mode { EXACT, RULES, CORRECTED, UNIFORM, MODE_COUNT };
+static int mode;
+static const char *const modes[] = {"exact", "rules", "corrected", "uniform"};
+
+static int rule(int scheme, int q, int k) {
+    return (labels[scheme][q] * GROUPS + labels[scheme][k]) * 2 + (q == k);
+}
+
+static void derive(int scheme, int index) {
+    const Exact *e = &tables[index];
+    Means *m = &means[scheme][index];
+    int sizes[GROUPS] = {0}, counts[SCORE_RULES] = {0};
+    for (int q = 0; q < V; q++) {
+        int g = labels[scheme][q];
+        sizes[g]++;
+        for (int i = 0; i < D; i++)
+            m->values[g][i] += e->values[q][i];
+        for (int j = 0; j < V; j++) {
+            int r = rule(scheme, q, j);
+            counts[r]++;
+            m->left[r] += e->left[q][j];
+            m->right[r] += e->right[q][j];
+        }
+    }
+    for (int g = 0; g < GROUPS; g++)
+        for (int i = 0; i < D; i++)
+            m->values[g][i] /= sizes[g];
+    for (int r = 0; r < SCORE_RULES; r++)
+        if (counts[r]) {
+            m->left[r] /= counts[r];
+            m->right[r] /= counts[r];
+        }
+}
+
+static void compile_head(int index, const double *q, const double *key, const double *value,
+                         const double *output) {
+    Exact *e = &tables[index];
+    Row keys[V];
+    for (int c = 0; c < V; c++) {
+        Row h0, projected;
+        normalize(h0, embed[c]);
+        linear(keys[c], key, h0);
+        linear(projected, value, h0);
+        linear(e->values[c], output, projected);
+    }
+    for (int c = 0; c < V; c++) {
+        Row h0, query;
+        normalize(h0, embed[c]);
+        linear(query, q, h0);
+        for (int j = 0; j < V; j++) {
+            e->left[c][j] = dot_n(query, keys[j], D / 2) / sqrt(D);
+            e->right[c][j] = dot_n(query + D / 2, keys[j] + D / 2, D / 2) / sqrt(D);
+        }
+    }
+    for (int s = 0; s < 2; s++)
+        derive(s, index);
+}
+
+static void table_head(int n, int index, const double *pos) {
+    int s = mode == UNIFORM;
+    const Exact *e = &tables[index];
+    const Means *m = &means[s][index];
+    for (int t = 0; t < n; t++) {
+        int q = ids[t];
+        double a[T];
+        for (int j = 0; j <= t; j++) {
+            int c = ids[j], r = rule(s, q, c);
+            int literal = mode == EXACT || (mode >= CORRECTED && pair_exception[s][q * V + c]);
+            a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t * T + j];
+            if (j) {
+                int prev = ids[j - 1];
+                int direct =
+                    mode == EXACT || (mode >= CORRECTED && pair_exception[s][q * V + prev]);
+                a[j] += direct ? e->left[q][prev] : m->left[rule(s, q, prev)];
+            }
+        }
+        softmax(a, t + 1);
+        for (int j = 0; j <= t; j++) {
+            int c = ids[j];
+            const double *row = (mode == EXACT || (mode >= CORRECTED && value_exception[s][c]))
+                                    ? e->values[c]
+                                    : m->values[labels[s][c]];
+            for (int i = 0; i < D; i++)
+                add[t][i] += a[j] * row[i];
+        }
+    }
+}
+
+int daughter_mode(const char *name) {
+    for (int i = 0; i < MODE_COUNT; i++)
+        if (!strcmp(name, modes[i])) {
+            mode = i;
+            return 1;
+        }
+    return 0;
+}
+
+static const char *display(int id) {
+    if (!strcmp(vocab[id], "\n"))
+        return "<newline>";
+    if (!strcmp(vocab[id], " "))
+        return "<space>";
+    return vocab[id];
+}
+
+void daughter_groups(FILE *out) {
+    int s = mode == UNIFORM;
+    for (int g = 0; g < GROUPS; g++) {
+        fprintf(out, "+ %2d  ", g + 1);
+        for (int c = 0; c < V; c++)
+            if (labels[s][c] == g)
+                fputs(display(c), out);
+        fputc('\n', out);
+    }
+}

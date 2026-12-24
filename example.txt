@@ -1,0 +1,8 @@
+/help
+/compare 夢裏我還有多
+/mode corrected
+~今夜的月
+/mode uniform
+/groups
+/mode exact
+/quit
