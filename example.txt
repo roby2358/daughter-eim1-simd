@@ -2,6 +2,8 @@
 /compare 夢裏我還有多
 /mode combined
 ~今夜的月
+/mode discrete
+春風來，秋雨來。秋
 /mode uniform
 /groups
 /mode exact

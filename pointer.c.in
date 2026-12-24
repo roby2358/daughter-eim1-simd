@@ -1,0 +1,95 @@
+// Fit ex80's ordered residual rules once, on first use of discrete mode.
+enum { FIELDS = 20, PAIR_START = 10, CELLS = (V + 1) * (V + 1) };
+static double *copy_rules[FIELDS];
+
+static int category(int c) { return c == V ? GROUPS : labels[0][c]; }
+
+static void copy_features(int *f, int t, int j) {
+    int q = ids[t], c = ids[j], prior = symbol_at(j - 1);
+    int prev = symbol_at(t - 1), older = symbol_at(j - 2);
+    int a = category(q), b = category(prior), groups = GROUPS + 1;
+    int history = 0;
+    while (history < 3 && j > history && ids[t-history] == ids[j-1-history])
+        history++;
+    int keys[FIELDS] = {
+        0, q == prior, a == b, a * groups + b, a * groups + category(c),
+        history * 8 + 4 * (q == c) + 2 * (t == j) + (j == 0),
+        category(prev) * groups + category(older), q, prior, c,
+        q * (V + 1) + prior, q * V + c, prior * V + c,
+        t - j + T * history, history * V + c, history * V + q,
+        prev * V + q, prev * (V + 1) + older, prev * V + c, older * V + c
+    };
+    memcpy(f, keys, sizeof keys);
+}
+
+static void discrete_scores(double *out, int t, const double *pos) {
+    for (int j = 0; j <= t; j++) {
+        int f[FIELDS];
+        copy_features(f, t, j);
+        double s = 0;
+        for (int i = 0; i < FIELDS; i++)
+            s += copy_rules[i][f[i]];
+        out[j] = s + pos[t * T + j];
+    }
+}
+
+static void *pointer_storage(size_t count, size_t width) {
+    void *p = calloc(count, width);
+    if (!p) {
+        perror("Pointer calibration");
+        exit(1);
+    }
+    return p;
+}
+
+static void fit_field(int i, int *index, double *residual, int n_scores) {
+    int n;
+    int size = i < PAIR_START ? (GROUPS + 1) * (GROUPS + 1) : CELLS;
+    int *count = pointer_storage(size, sizeof(int));
+    double *table = copy_rules[i] = pointer_storage(size, sizeof(double));
+    n = 0;
+    for (int r = 0; r < N_SAMPLES; r++) {
+        load_sample(r);
+        for (int t = 0; t < LENGTH; t++)
+            for (int j = 0; j <= t; j++) {
+                int f[FIELDS];
+                copy_features(f, t, j);
+                index[n] = f[i];
+                count[f[i]]++;
+                table[f[i]] += residual[n++];
+            }
+    }
+    for (int k = 0; k < size; k++)
+        table[k] /= count[k] + (i < PAIR_START ? 1 : 8);
+    for (int k = 0; k < n_scores; k++)
+        residual[k] -= table[index[k]];
+    free(count);
+}
+
+static void prepare_pointer(const double *q, const double *key, const double *pos) {
+    if (copy_rules[0])
+        return;
+    enum { N = N_SAMPLES * LENGTH * (LENGTH + 1) / 2 };
+    double *residual = pointer_storage(N, sizeof(double));
+    int *index = pointer_storage(N, sizeof(int));
+    int saved[T], prior_mode = mode, n = 0;
+    memcpy(saved, ids, sizeof ids);
+    mode = EXACT;
+    for (int r = 0; r < N_SAMPLES; r++) {
+        load_sample(r);
+        layers(LENGTH);
+        for (int t = 0; t < LENGTH; t++) {
+            double s[LENGTH];
+            normalize(h[t], x[t]);
+            scores(s, t, q, key, pos);
+            for (int j = 0; j <= t; j++)
+                residual[n++] = s[j] - pos[t * T + j];
+        }
+    }
+    for (int i = 0; i < FIELDS; i++)
+        fit_field(i, index, residual, N);
+    free(index);
+    free(residual);
+    memcpy(ids, saved, sizeof ids);
+    mode = prior_mode;
+}

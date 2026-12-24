@@ -113,6 +113,8 @@ static void prepare_attention(int n) {
         normalize(h[t], x[t]);
 }
 
+static void discrete_scores(double *out, int t, const double *pos);
+
 static void predict(int n, const double *bias, const double *q, const double *key,
                     const double *position) {
     for (int t = 0; t < n; t++) {
@@ -120,7 +122,10 @@ static void predict(int n, const double *bias, const double *q, const double *ke
         normalize(h[t], x[t]);
         for (int i = 0; i < V; i++)
             both[i] = dot(h[t], readout[i]) + bias[t * V + i];
-        scores(both + V, t, q, key, position);
+        if (mode == DISCRETE)
+            discrete_scores(both + V, t, position);
+        else
+            scores(both + V, t, q, key, position);
         softmax(both, V + t + 1);
         for (int j = 0; j <= t; j++)
             copied[ids[j]] += both[V + j];
@@ -137,17 +142,26 @@ static void first_layer(int n) {
 
 /*@CONTEXT@*/
 
-static void forward(int n) {
-    if (mode == COMBINED)
+static void layers(int n) {
+    int contextual = mode == COMBINED || mode == DISCRETE;
+    if (contextual)
         prepare_context();
     first_layer(n);
-    if (mode == COMBINED) {
+    if (contextual) {
         memset(add, 0, sizeof add);
         for (int i = 0; i < 2; i++)
             context_head(n, i);
     } else {
         /*@SECOND@*/
     }
+    /*@FINISH@*/
+}
+
+/*@POINTER@*/
+
+static void forward(int n) {
+    /*@CALIBRATE@*/
+    layers(n);
     /*@OUTPUT@*/
 }
 

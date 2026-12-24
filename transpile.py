@@ -145,7 +145,9 @@ def lower(source, config):
         "INIT": init,
         "FIRST": forward[:4],
         "SECOND": forward[4:7],
-        "OUTPUT": forward[7:],
+        "FINISH": forward[7:8],
+        "OUTPUT": forward[8:],
+        "CALIBRATE": [f"if (mode == DISCRETE) prepare_pointer({q}, {k}, {position});"],
         "PROJECTIONS": projections,
     }
 
@@ -185,6 +187,7 @@ def main():
     checkpoint = fetch("model.safetensors")
     template = Path("kernels.c.in").read_text().replace("/*@RULES@*/", rules())
     template = template.replace("/*@CONTEXT@*/", Path("context.c.in").read_text())
+    template = template.replace("/*@POINTER@*/", Path("pointer.c.in").read_text())
     rows = [
         list(map(int, line.split()))
         for line in Path("calibration.txt").read_text().splitlines()

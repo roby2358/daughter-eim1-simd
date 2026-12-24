@@ -11,9 +11,9 @@ typedef struct {
 static Exact tables[2];
 static Means means[2][2];
 /*@GROUPS@*/
-enum Mode { EXACT, RULES, CORRECTED, UNIFORM, COMBINED, MODE_COUNT };
+enum Mode { EXACT, RULES, CORRECTED, UNIFORM, COMBINED, DISCRETE, MODE_COUNT };
 static int mode = COMBINED;
-static const char *const modes[] = {"exact", "rules", "corrected", "uniform", "combined"};
+static const char *const modes[] = {"exact", "rules", "corrected", "uniform", "combined", "discrete"};
 
 static int rule(int scheme, int q, int k) {
     return (labels[scheme][q] * GROUPS + labels[scheme][k]) * 2 + (q == k);

@@ -91,6 +91,11 @@ static void compile_context(int index, const Fit *fit, const double *q, const do
         project_value(f->correction[i], fit->correction[i], val, output);
 }
 
+static void load_sample(int r) {
+    for (int t = 0; t < LENGTH; t++)
+        ids[t] = samples[r][t];
+}
+
 static void prepare_context(void) {
     static int ready;
     if (ready)
@@ -104,8 +109,7 @@ static void prepare_context(void) {
     memcpy(saved, ids, sizeof ids);
     mode = EXACT;
     for (int r = 0; r < N_SAMPLES; r++) {
-        for (int t = 0; t < LENGTH; t++)
-            ids[t] = samples[r][t];
+        load_sample(r);
         first_layer(LENGTH);
         for (int t = 0; t < LENGTH; t++)
             normalize(fit->state[r][t], x[t]);

@@ -38,7 +38,8 @@ The executable needs neither Python nor a network connection.
 **Combined mode is the default** for the executable, `just poem` and
 `just repl`. It uses lookups for all four attention heads. Run
 `just poem "今夜的月" exact` or enter `/mode exact` in the REPL for
-the original numerical behavior. Switch back with `/mode combined`.
+the original numerical behavior. Try `/mode discrete` to replace the copy pointer with lookup rules too.
+Switch back with `/mode combined`.
 
 `just compare` shows the most likely next character for 夢裏我還有多.
 Try `just compare "春風"` for another prefix. The default example gives
@@ -51,6 +52,7 @@ the following results on the pinned checkpoint.
 | corrected | 年 | 23.01% | 0.0517 |
 | uniform | 少 | 27.19% | 0.1539 |
 | combined | 少 | 20.20% | 0.0831 |
+| discrete | 少 | 20.21% | 0.0837 |
 
 Here 多年 means many years and 多少 means how much or how many.
 TV is half the sum of absolute probability differences over all 384
@@ -76,7 +78,7 @@ The exact path precomputes the two halves of every first-layer
 attention score and each projected value at initialization. Each head
 then uses table lookups, its original positional bias, softmax and
 weighted sums. Every mode retains the original residuals, feed-forward
-layers and copy decoder. The executable keeps
+layers and joint vocabulary/copy softmax. The executable keeps
 the exact tables in memory for comparison.
 
 [groups.json](groups.json) contains the frozen character assignments
@@ -93,8 +95,9 @@ frequency-weighted squared error on 768 fit sequences.
   restores 2,043 pairs and 32 values.
 
 * `combined` uses the corrected first layer and expanded contextual
-  lookup tables for both second-layer heads. All other modes retain
-  the original second-layer attention.
+  lookup tables for both second-layer heads.
+* `discrete` uses the same four heads as `combined` and replaces the
+  pointer's query and key projections with 20 additive rules.
 
 The first-layer tables in `corrected` and `uniform` use the same number of numerical entries.
 `/groups` displays the active partition, or the frequency partition
@@ -103,7 +106,7 @@ Sampling can amplify even small differences over the length of a poem.
 
 ## Contextual lookup tables
 
-On first use of combined mode (including `/compare`), the executable
+On first use of combined or discrete mode (including `/compare`), the executable
 runs the exact first layer on 768 frozen, 64-token calibration sequences
 from ex80. [calibration.txt](calibration.txt) contains token IDs sampled
 from the pinned model at temperature 0.85 in batches of 96 using seeds
@@ -121,18 +124,40 @@ n observations. Unseen pairs get zero correction. The tables remain
 in memory for the process lifetime. Calibration uses temporary memory
 that is released before generation.
 
+## Discrete pointer
+
+Try `just poem "春風來，秋雨來。秋" discrete`. The pointer scores each
+visible position as a possible source for the next character. A repeated
+秋 can favor copying the 雨 that followed its earlier occurrence.
+
+On first use per process, [pointer.c.in](pointer.c.in) runs the exact
+model on the same 768 calibration sequences. Each table estimates the
+remaining error from the previous rules after removing position bias.
+During generation the program adds table entries for character matches,
+groups, up to three characters of matching history, pair exceptions and
+distance. It adds back position bias and pools probability across repeated
+characters. The pointer uses no query or key matrix products during
+generation. Calibration still uses the checkpoint.
+
+The rules tend to overcopy on ex80's swapped-cue probes. The learned
+pointer remains the default. Running the standalone C program on ex80's
+pointer sample (seeds 8160–8162) reproduced the Python experiment's
+84.12% poem agreement and 75.55% balanced agreement. The benchmark
+below uses seeds 8140–8142.
+
 ## Next-character agreement
 
 Run `just benchmark` with PyTorch, NumPy and safetensors installed.
 This compares the standalone executable with the pinned model on
 192 fresh generated sequences and 48 shuffled sequences containing
-equal counts of each vocabulary item. Both modes receive the same
+equal counts of each vocabulary item. All modes receive the same
 prefix at each step. The test measures agreement on next characters.
 Small differences can compound in a freely sampled poem.
 
 | Mode | Generated poems (12,288 positions) | Balanced vocabulary (3,072 positions) |
 |---|---:|---:|
 | `combined` (default) | 89.44% | 78.09% |
+| `discrete` | 84.39% | 77.25% |
 | `corrected` | 92.00% | 79.85% |
 
 On a separate set of 803 test positions, `exact` matched the reference

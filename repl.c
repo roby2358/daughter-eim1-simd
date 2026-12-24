@@ -77,7 +77,7 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "/quit"))
             break;
         if (!strcmp(line, "/help")) {
-            puts("+ /mode combined|exact|rules|corrected|uniform   Select attention mode");
+            puts("+ /mode combined|discrete|exact|rules|corrected|uniform   Select attention mode");
             puts("+ /compare PROMPT   Compare next-character choices");
             puts("+ /groups   List the active groups (frequency groups in exact mode)");
             puts("+ /quit   Exit");
@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
             if (daughter_mode(line + 6))
                 printf("+ Mode %s\n", line + 6);
             else
-                puts("+ Choose combined, exact, rules, corrected or uniform.");
+                puts("+ Choose combined, discrete, exact, rules, corrected or uniform.");
             continue;
         }
         if (!strncmp(line, "/compare ", 9)) {

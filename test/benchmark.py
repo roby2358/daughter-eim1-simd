@@ -29,7 +29,7 @@ def main():
     ids = torch.cat([draw(m, 8140), draw(m, 8141), torch.tensor(noise)])
     prompts = [m.decode(row) for row in ids.tolist()]
     ref = m.forward(ids).exp()
-    for mode in ("corrected", "combined"):
+    for mode in ("corrected", "combined", "discrete"):
         args = ["build/daughter"]
         if mode != "combined":
             args.extend(["--mode", mode])

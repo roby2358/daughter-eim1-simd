@@ -156,6 +156,26 @@ class Rules(unittest.TestCase):
         tail = reference(model, torch.tensor([windows[-1]]), group, True, True)
         torch.testing.assert_close(actual[384:], tail[0], atol=1e-10, rtol=0)
 
+    def test_discrete_pointer(self):
+        # Log probabilities from ex80's independent Python extended rules.
+        prompt = ("~我愛你，你愛我。我愛" * 12)[:128]
+        raw = subprocess.check_output(
+            ["build/daughter", "--mode", "discrete", "--check", prompt, prompt[:64]]
+        )
+        lp = np.frombuffer(raw, dtype="<f8").reshape(-1, 384)
+        np.testing.assert_allclose(np.exp(lp).sum(1), 1, atol=1e-12, rtol=0)
+        np.testing.assert_allclose(lp[:64], lp[128:], atol=1e-10, rtol=0)
+        np.testing.assert_allclose(
+            lp[[0, 10, 63], 3:5],
+            [
+                [-2.826771121729, -3.565757031472],
+                [-2.262193840541, -0.231892127787],
+                [-0.798062830297, -1.913887409664],
+            ],
+            atol=1e-10,
+            rtol=0,
+        )
+
     def test_interactive(self):
         output = subprocess.check_output(
             ["build/daughter"],
@@ -163,5 +183,5 @@ class Rules(unittest.TestCase):
             input="/mode uniform\n/groups\n/compare 今夜的月\n/groups\n/quit\n",
         )
         self.assertEqual(output.count("我你妳她們他"), 2)
-        self.assertEqual(output.count("TV "), 5)
+        self.assertEqual(output.count("TV "), 6)
         self.assertIn("TV 0.0000", output)
