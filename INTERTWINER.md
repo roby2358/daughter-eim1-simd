@@ -103,32 +103,71 @@ to the **full 128-coordinate residual**. The offset is added once.
 Compression affects what the heads can read and write. The residual
 path still carries the original input to the second feed-forward network.
 
+## Why the first layer matters
+
+Before either projected head runs, the first layer decides **where to
+read** using split keys and **what to retrieve** using character values.
+Its feed-forward network then transforms the updated state. Any errors
+there change the input to the rank-64 projection.
+
+[Ex86](https://github.com/roby2358/agi2/tree/main/poyaysis/ex86)
+separated those decisions on 4,077 poem positions where a last-two-token
+table missed. Restoring exact first-layer scores alone raised agreement
+from 79.00% to 79.42%. Restoring exact values alone raised it to 90.21%.
+That finding led us to keep the addressing rules and change the values.
+
+[Ex87](https://github.com/roby2358/agi2/tree/main/poyaysis/ex87)
+replaced 32 literal exceptions with a rank-eight correction for every
+character in each head. On a fresh 4,014 misses this raised agreement
+from 79.37% to 83.98% at the same coefficient count. The paired 95%
+interval for the gain was 3.08 to 6.11 percentage points. That recovered
+40.6% of the gap to exact values, below the original 80% target.
+
+There is a precise linear identity here. Let R contain the deviations
+from group means at the source positions, A the fixed attention weights
+and B the eight orthonormal rows for one head. Then
+
+    A (R Bᵀ) = (A R) Bᵀ
+
+Mixing the codes gives exactly the projected mixture, up to rounding.
+This lets C expand one weighted code per query. Expanding back with B
+recovers only the part in the chosen subspace. The identity holds for
+any such basis. The empirical question is how much useful information
+this particular basis retains. The rank-64 experiment below asks a
+harder question because its projection can change A itself.
+
 ## What survived
 
-On the ex85 review set, a smoothed last-two-character table disagreed
+On the ex85 review set with the updated C simulator, a smoothed last-two-character table disagreed
 with Daughter at 4,154 of 12,288 poem positions. We examined those
 positions separately. All programs saw identical prefixes.
 
 | Measurement on table misses | Signed C intertwiner |
 |---|---:|
-| Centered write energy captured by the projection | 74.24% |
-| Local projected skill, using the same incoming state | 0.9892 |
-| Projected skill against Daughter's own run | 0.8956 |
-| Same next-character choice as Daughter | 78.14% |
+| Centered write energy captured by the projection | 74.30% |
+| Local projected skill, using the same incoming state | 0.9898 |
+| Projected skill against Daughter's own run | 0.9391 |
+| Same next-character choice as Daughter | 84.62% |
 | Same choice after restoring original first-layer attention alone | 92.25% |
 
 Local skill is one minus the sum of squared differences between the
 two paths divided by the squared energy of the centered projected
 reference write. Capture compares that denominator with the energy
-of the full centered write. A skill of 0.9892 says very little about
+of the full centered write. A skill of 0.9898 says very little about
 the discarded quarter of the energy. It also leaves upstream errors
 out of the comparison.
 
-Restoring just the original first-layer attention gained 14.11 percentage
-points on these positions (paired sequence bootstrap 95% interval
-12.63 to 15.66). Restoring just the second attention layer gained
-1.90 points. This implicates the first-layer approximation. It leaves
-open which distinctions the 16 groups and their exceptions lose.
+With the former 32 exceptions the local skill was 0.9892, but skill
+against Daughter's own run was 0.8956. The rank-eight correction
+brought the latter to 0.9391 and raised agreement from 78.14% to
+84.62%. The second-layer algorithm stayed fixed. Better incoming
+states accounted for most of the improvement in projected skill.
+
+Restoring the original first-layer attention still gained 7.63
+percentage points (paired sequence bootstrap 95% interval 6.64 to
+8.67). Restoring the original second-layer attention alone gained
+2.36 points. The first layer remains the larger source of recoverable
+error in these two interventions. These gains need not add together.
 
 ## Where to look
 
@@ -143,5 +182,4 @@ open which distinctions the 16 groups and their exceptions lose.
   supplies the component interventions and review splits.
   [ex84](https://github.com/roby2358/agi2/tree/main/poyaysis/ex84)
   tests projection choices. [ex85](https://github.com/roby2358/agi2/tree/main/poyaysis/ex85)
-  tests composition. Its `signed` arm became the public `intertwined`
-  mode. Its earlier arm named `intertwined` still used dense products.
+  tests composition. Its `signed` arm preceded the rank-eight update to `intertwined`. Its earlier arm named `intertwined` still used dense products.

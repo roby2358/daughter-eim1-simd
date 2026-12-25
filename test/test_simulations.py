@@ -38,6 +38,17 @@ class Simulations(unittest.TestCase):
         text = "".join(vocab[i] for i in np.frombuffer(raw, dtype="<u2"))
         self.assertEqual(text, sampled["Daughter"][0])
 
+    def test_value_comparison(self):
+        data = json.loads(Path("ex87.json").read_text())
+        for corpus in ("poems", "balanced"):
+            scores = data[corpus]["scores"]
+            self.assertEqual(scores["Rank 8"]["cost"], 2 * 8 * (384 + 128))
+            self.assertEqual(scores["32 exceptions"]["cost"], scores["Rank 8"]["cost"])
+            for key in ("all", "miss", "both"):
+                n = data[corpus]["counts"][key]
+                for row in scores.values():
+                    self.assertAlmostEqual(row[key] * n, round(row[key] * n))
+
     def test_review(self):
         review = json.loads(Path("boundaries.json").read_text())
         for corpus in review.values():

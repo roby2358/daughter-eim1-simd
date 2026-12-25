@@ -72,13 +72,40 @@ output projection inside the weighted sum works because it is linear.
 
 The discrete approximation groups those results into 16 frequency-weighted
 classes. A score lookup uses the query group, the source group and a flag
-saying whether the two characters are identical. A value lookup uses
-the source group alone. We restore exact entries for 2,048 ordered pairs
-and 32 character values. The two halves can independently hit exceptions.
+saying whether the two characters are identical. The two key halves can independently restore exact scores for
+2,048 ordered pairs. Those rules determine **addressing**, the weight
+given to each source. The following calculation determines **retrieval**,
+the vector each source contributes.
+
+### What a character adds to its group
+
+Each head starts with its own 384 × 128 table of exact writes W.
+Subtract the mean of each character's group to get R. The first eight
+right singular vectors of R form the rows of B, a separate 8 × 128
+matrix for each head. [fit_values.py](fit_values.py) computes these
+bases once. Run `just cc-values` to refit them with PyTorch and
+safetensors, then `just build` to include them in the executable.
+
+| Operation | From | To |
+|---|---|---|
+| R Bᵀ at startup | 384 deviations from group means | Eight coordinates per character |
+| A C during inference, with C = R Bᵀ | Attention weights over source positions | Eight weighted coordinates per query, using the corresponding rows of C |
+| (A C) B | Weighted coordinates | 128-number correction added to the weighted group means |
+
+For example, 風 and 吹 share a group. The former approximation gave
+ordinary members of that group identical writes. Now even when they
+receive the same weight, their codes can carry different information.
+The feed-forward network then **transforms** the residual after both
+heads have contributed. We have no reliable semantic names for the
+eight directions.
+
+The two bases and codes use 2 × 8 × (128 + 384) = 8,192 coefficients,
+the same count as 32 full exceptions per head. This counts the
+correction alone. The executable still keeps exact tables for comparison.
 
 ### Head 0 · Steeper distance penalty
 
-`table_head(n, 0, w_position_0)` looks up the preceding and current
+`table_head(n, begin, 0, w_position_0)` looks up the preceding and current
 halves separately. For the example, its score is
 
 ```text
@@ -92,7 +119,7 @@ adds **−4.024** at this five-character distance.
 
 ### Head 1 · Shallower distance penalty
 
-`table_head(n, 1, w_position_1)` uses the same character IDs and
+`table_head(n, begin, 1, w_position_1)` uses the same character IDs and
 exception flags with its own learned scores and vectors.
 
 ```text
@@ -216,9 +243,9 @@ Run `just notebook` to inspect differences across the cached passages.
 | Mode | Layer 0 heads | Layer 1 heads | Pointer and decoder | Agreement with Daughter |
 |---|---|---|---|---:|
 | `exact` | Exact pair tables | Original projections | Original | 100.00% |
-| `corrected` | Groups and exceptions | Original projections | Original | 88.90% |
-| `intertwined` | Groups and exceptions | Signed rank 64 | Original | 88.09% |
-| `discrete` | Groups and exceptions | Signed rank 64 | Copy rules and decoder correction | 82.90% |
+| `corrected` | Group means + rank 8 | Original projections | Original | 92.08% |
+| `intertwined` | Group means + rank 8 | Signed rank 64 | Original | 91.35% |
+| `discrete` | Group means + rank 8 | Signed rank 64 | Copy rules and decoder correction | 85.07% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use the same two-layer architecture. The final transition

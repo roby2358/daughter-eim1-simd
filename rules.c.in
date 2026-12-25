@@ -1,5 +1,5 @@
 // Fixed ex80 assignments. Numerical rules are derived from the pinned model.
-enum { GROUPS = 16, SCORE_RULES = GROUPS * GROUPS * 2 };
+enum { GROUPS = 16, VALUE_RANK = 8, SCORE_RULES = GROUPS * GROUPS * 2 };
 typedef struct {
     double left[V][V], right[V][V];
     Row values[V];
@@ -7,6 +7,7 @@ typedef struct {
 typedef struct {
     double left[SCORE_RULES], right[SCORE_RULES];
     Row values[GROUPS];
+    double code[V][VALUE_RANK];
 } Means;
 static Exact tables[2];
 static Means means[2];
@@ -66,11 +67,22 @@ static void compile_head(int index, const double *q, const double *key, const do
         }
     }
     derive(index);
+    Means *m = &means[index];
+    for (int c = 0; c < V; c++) {
+        Row residual;
+        for (int i = 0; i < D; i++)
+            residual[i] = e->values[c][i] - m->values[labels[0][c]][i];
+        for (int k = 0; k < VALUE_RANK; k++)
+            m->code[c][k] = dot(residual, value_basis[index][k]);
+    }
 }
 
 static void table_head(int n, int begin, int index, const double *pos) {
     const Exact *e = &tables[index];
     const Means *m = &means[index];
+    // Preserve the original decoder calibration and historical controls.
+    const int legacy = mode == LEGACY || mode == LEGACY_ROUTED;
+    const int factored = mode != EXACT && !legacy;
     for (int t = begin; t < n; t++) {
         int q = ids[t];
         double a[T];
@@ -86,14 +98,22 @@ static void table_head(int n, int begin, int index, const double *pos) {
             }
         }
         softmax(a, t + 1);
+        // Linearity lets us expand a single weighted code per query.
+        double mix[VALUE_RANK] = {0};
         for (int j = 0; j <= t; j++) {
             int c = ids[j];
-            const double *row = (mode == EXACT || value_exception[0][c])
-                                    ? e->values[c]
-                                    : m->values[labels[0][c]];
+            int literal = mode == EXACT || (legacy && legacy_value_exception[0][c]);
+            const double *row = literal ? e->values[c] : m->values[labels[0][c]];
             for (int i = 0; i < D; i++)
                 add[t][i] += a[j] * row[i];
+            if (factored)
+                for (int k = 0; k < VALUE_RANK; k++)
+                    mix[k] += a[j] * m->code[c][k];
         }
+        if (factored)
+            for (int k = 0; k < VALUE_RANK; k++)
+                for (int i = 0; i < D; i++)
+                    add[t][i] += mix[k] * value_basis[index][k][i];
     }
 }
 

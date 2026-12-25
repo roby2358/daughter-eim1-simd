@@ -40,3 +40,6 @@ cc-features: transpile
 
 cc-projection: transpile
     PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 fit_projection.py
+
+cc-values:
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 fit_values.py

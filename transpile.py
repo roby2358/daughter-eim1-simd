@@ -3,6 +3,7 @@
 import ast
 import json
 import struct
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from fetch import fetch
@@ -168,7 +169,7 @@ def rules():
     for name, field, size, limit in [
         ("labels", "labels", "V", 16),
         ("pair_exception", "pairs", "V * V", 384**2),
-        ("value_exception", "characters", "V", 384),
+        ("legacy_value_exception", "characters", "V", 384),
     ]:
         lines.append(f"static const unsigned char {name}[2][{size}] = {{")
         for group in groups:
@@ -186,6 +187,18 @@ def rules():
                 lines.append(",".join(cells[i : i + 12]) + ",")
             lines.append("},")
         lines.append("};")
+    bases = json.loads(Path("value_basis.json").read_text())
+    if len(bases) != 2 or any(len(b) != 8 for b in bases):
+        raise ValueError("Expected two rank-eight value bases")
+    lines.append("static const Row value_basis[2][VALUE_RANK] = {")
+    for basis in bases:
+        lines.append("{")
+        for row in basis:
+            if len(row) != 128:
+                raise ValueError("Expected width 128 for value directions")
+            lines.append("{" + ", ".join(x.hex() for x in row) + "},")
+        lines.append("},")
+    lines.append("};")
     return Path("rules.c.in").read_text().replace("/*@GROUPS@*/", "\n".join(lines))
 
 
@@ -236,12 +249,18 @@ def main():
     if template.count("/*@") != 1:
         raise ValueError("Unresolved C template marker")
     before, after = template.split("/*@CONSTANTS@*/")
-    with Path("build/daughter.c").open("w") as out:
-        out.write(before)
-        for line in constants(config, checkpoint):
-            print(line, file=out)
-        out.write(after)
-    Path("build/daughter.h").write_text(Path("daughter.h.in").read_text())
+    # A concurrent review build may still be reading the previous source.
+    with TemporaryDirectory(dir="build") as temp:
+        source = Path(temp) / "daughter.c"
+        header = Path(temp) / "daughter.h"
+        with source.open("w") as out:
+            out.write(before)
+            for line in constants(config, checkpoint):
+                print(line, file=out)
+            out.write(after)
+        header.write_text(Path("daughter.h.in").read_text())
+        header.replace("build/daughter.h")
+        source.replace("build/daughter.c")
 
 
 if __name__ == "__main__":

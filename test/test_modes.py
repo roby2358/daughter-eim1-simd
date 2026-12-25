@@ -46,9 +46,7 @@ def reference(m, ids, group, intertwined):
     averages = class_of / class_of.sum(0)
     equal = torch.eye(384, dtype=torch.bool)
     pair = torch.zeros(384 * 384, dtype=torch.bool)
-    token = torch.zeros(384, dtype=torch.bool)
     pair[group["pairs"]] = True
-    token[group["characters"]] = True
     h = rms_norm(m.embed)
     x = m.embed[ids]
 
@@ -74,7 +72,12 @@ def reference(m, ids, group, intertwined):
             torch.ones_like(logits, dtype=torch.bool).triu(1), -torch.inf
         ).softmax(2)
         v = h @ v @ o
-        x = x + a @ torch.where(token[:, None], v, (averages.T @ v)[labels])[ids]
+        means = (averages.T @ v)[labels]
+        # Refit independently. C projects onto a frozen basis, averages
+        # codes, then expands. Here reconstruct each source before mixing.
+        u, s, vh = torch.linalg.svd(v - means, full_matrices=False)
+        values = means + (u[:, :8] * s[:8]) @ vh[:8]
+        x = x + a @ values[ids]
     # The pinned model accepts its input embeddings as a lookup. Replay the
     # remainder explicitly to retain duplicate characters and their contexts.
     for layer in range(2):

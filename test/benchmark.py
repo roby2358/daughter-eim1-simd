@@ -63,7 +63,7 @@ def main():
     )
     ids = torch.cat([draw(m, 8140), draw(m, 8141), torch.tensor(noise)])
     prompts = [m.decode(row) for row in ids.tolist()]
-    ref = m.forward(ids).exp()
+    ref = torch.cat([m.forward(batch).exp() for batch in ids.split(24)])
     shared = {"contexts": prompts, "Daughter": texts(m, ref.argmax(-1))}
     for mode in MODES:
         args = ["build/daughter", "--mode", mode]

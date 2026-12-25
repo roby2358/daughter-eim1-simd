@@ -21,7 +21,8 @@ def _():
         "discrete": "#d46129",
     }
     review = json.loads(Path(__file__).with_name("boundaries.json").read_text())
-    return cache, colors, escape, go, median, mo, review
+    retrieval = json.loads(Path(__file__).with_name("ex87.json").read_text())
+    return cache, colors, escape, go, median, mo, retrieval, review
 
 
 @app.cell
@@ -37,7 +38,7 @@ def _(mo):
     # Daughter · Where do the poems diverge?
     Compare the original PyTorch poetry model with four C programs.
     **Exact** reproduces the checkpoint. **Corrected** groups the first layer into
-    16 classes with exceptions. **Intertwined** uses rank-64 second-layer attention and signed routes in both feed-forward networks.
+    16 classes with pair exceptions and eight extra value coordinates per character per head. **Intertwined** uses rank-64 second-layer attention and signed routes in both feed-forward networks.
     **Discrete** adds copy rules and recent-context decoder corrections.
     """),
             view,
@@ -298,7 +299,7 @@ def _(mo):
     mo.vstack([
         mo.md("""
         ### Which substitution changes the prediction?
-        This separate ex80 study holds the prefix fixed. **Miss** selects positions where a
+        This ex80 study rerun with rank-8 values holds the prefix fixed. **Miss** selects positions where a
         last-two-character table disagrees with Daughter. **Both** also requires disagreement
         when we remove the original second-layer attention. Each row restores one original
         component at every position. The changes are independent comparisons to the starting mode.
@@ -333,6 +334,40 @@ def _(corpus, go, mo, review, selection, strategy):
         """),
         mo.ui.plotly(_fig),
         mo.md("Review seeds 8900–8902. See INTERTWINER.md for the projection and the limits of these scores."),
+    ])
+    return
+
+
+@app.cell
+def _(corpus, go, mo, retrieval, selection):
+    _data = retrieval[corpus.value]
+    _key = selection.value
+    _rows = _data["scores"]
+    _old = _rows["32 exceptions"][_key]
+    _delta = 100 * (_rows["Rank 8"][_key] - _old)
+    _fig = go.Figure(go.Bar(
+        x=list(_rows),
+        y=[r[_key] for r in _rows.values()],
+        text=[f"{r[_key]:.2%}" for r in _rows.values()],
+        textposition="outside",
+        customdata=[r["cost"] for r in _rows.values()],
+        hovertemplate="%{x} · %{customdata:,} coefficients<br>%{y:.2%} agreement<extra></extra>",
+        marker_color=["#16847a" if k == "Rank 8" else "#47546f" for k in _rows],
+    ))
+    _fig.update_layout(yaxis=dict(range=[0, 1.1], tickformat=".0%", title="Agreement with Daughter"),
+                       height=360, margin=dict(t=15))
+    mo.vstack([
+        mo.md(f"""
+        ### What do the first two heads retrieve?
+        **{corpus.value} · {_key} · {_data['counts'][_key]:,} positions** using the selectors above.
+        This [ex87 comparison](https://github.com/roby2358/agi2/tree/main/poyaysis/ex87)
+        holds **addressing** (which sources receive weight) and **transformation**
+        (the signed networks and neural readout) fixed. Only **retrieval** changes.
+        Rank 8 moves agreement by **{_delta:+.2f} percentage points** at the old
+        budget of 8,192 correction coefficients.
+        """),
+        mo.ui.plotly(_fig),
+        mo.md("Seeds 87000–87002. The starting mode selector applies only to the component study above. Exact values still use approximate addressing."),
     ])
     return
 
