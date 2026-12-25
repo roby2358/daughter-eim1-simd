@@ -70,7 +70,7 @@ class FeedForward(unittest.TestCase):
             next((i for i, (x, y) in enumerate(zip(a, b), 1) if x != y), None)
             for a, b in zip(table["Daughter"], table["discrete"])
         ]
-        self.assertEqual(statistics.median(x for x in differences if x), 2.5)
+        self.assertEqual(statistics.median(x for x in differences if x), 3.0)
         shared = data["shared"]
         indices = [0, 17, 96, 191]
         raw = subprocess.check_output(

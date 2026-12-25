@@ -85,15 +85,20 @@ static void table_head(int n, int begin, int index, const double *pos) {
     const int factored = mode != EXACT && !legacy;
     for (int t = begin; t < n; t++) {
         int q = ids[t];
+        // The current half at j is followed by its preceding half at j+1.
+        // Use the newest quarter of each pool, relative to this causal prefix.
+        const int key_slots = (2*t + 1) / 4;
+        const int value_slots = (t + 1) / 4;
         double a[T];
         for (int j = 0; j <= t; j++) {
             int c = ids[j], r = rule(q, c);
-            int literal = mode == EXACT || pair_exception[0][q * V + c];
+            int literal = mode == EXACT || (legacy ? pair_exception[0][q * V + c]
+                                                    : 2*(t-j) < key_slots);
             a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t * T + j];
             if (j) {
                 int prev = ids[j - 1];
-                int direct =
-                    mode == EXACT || pair_exception[0][q * V + prev];
+                int direct = mode == EXACT || (legacy ? pair_exception[0][q * V + prev]
+                                                       : 2*(t-j)+1 < key_slots);
                 a[j] += direct ? e->left[q][prev] : m->left[rule(q, prev)];
             }
         }
@@ -102,11 +107,12 @@ static void table_head(int n, int begin, int index, const double *pos) {
         double mix[VALUE_RANK] = {0};
         for (int j = 0; j <= t; j++) {
             int c = ids[j];
-            int literal = mode == EXACT || (legacy && legacy_value_exception[0][c]);
+            int literal = mode == EXACT || (legacy ? legacy_value_exception[0][c]
+                                                    : t-j < value_slots);
             const double *row = literal ? e->values[c] : m->values[labels[0][c]];
             for (int i = 0; i < D; i++)
                 add[t][i] += a[j] * row[i];
-            if (factored)
+            if (!literal)
                 for (int k = 0; k < VALUE_RANK; k++)
                     mix[k] += a[j] * m->code[c][k];
         }

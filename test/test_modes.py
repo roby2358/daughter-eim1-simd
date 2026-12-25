@@ -45,8 +45,10 @@ def reference(m, ids, group, intertwined):
     class_of = torch.nn.functional.one_hot(labels).double()
     averages = class_of / class_of.sum(0)
     equal = torch.eye(384, dtype=torch.bool)
-    pair = torch.zeros(384 * 384, dtype=torch.bool)
-    pair[group["pairs"]] = True
+    index = torch.arange(ids.size(1))
+    length = index[:, None] + 1
+    lag = index[:, None] - index
+    slots = (2 * length - 1) // 4
     h = rms_norm(m.embed)
     x = m.embed[ids]
 
@@ -56,7 +58,8 @@ def reference(m, ids, group, intertwined):
         means = (class_of.T @ s.masked_fill(equal, 0) @ class_of) / weight.clamp_min(1)
         gathered = means[labels[:, None], labels[None, :]]
         gathered.diagonal().copy_((averages.T @ s.diagonal())[labels])
-        return torch.where(pair.reshape(384, 384), s, gathered)
+        pair = ids[:, :, None], ids[:, None, :]
+        return s[pair], gathered[pair]
 
     for i in range(2):
         name = f"layers.0.heads.{i}."
@@ -65,8 +68,9 @@ def reference(m, ids, group, intertwined):
             scores((h @ q)[:, sl], (h @ k)[:, sl])
             for sl in (slice(64), slice(64, None))
         ]
-        logits = right[ids[:, :, None], ids[:, None, :]]
-        logits[:, :, 1:] += left[ids[:, :, None], ids[:, None, :-1]]
+        logits = torch.where(2 * lag < slots, *right)
+        previous = torch.where(2 * lag + 1 < slots, *[x.roll(1, 2) for x in left])
+        logits[:, :, 1:] += previous[:, :, 1:]
         logits += m.W[f"position.{i}"][: ids.size(1), : ids.size(1)]
         a = logits.masked_fill(
             torch.ones_like(logits, dtype=torch.bool).triu(1), -torch.inf
@@ -77,7 +81,8 @@ def reference(m, ids, group, intertwined):
         # codes, then expands. Here reconstruct each source before mixing.
         u, s, vh = torch.linalg.svd(v - means, full_matrices=False)
         values = means + (u[:, :8] * s[:8]) @ vh[:8]
-        x = x + a @ values[ids]
+        near = a * (lag < length // 4)
+        x = x + near @ v[ids] + (a - near) @ values[ids]
     # The pinned model accepts its input embeddings as a lookup. Replay the
     # remainder explicitly to retain duplicate characters and their contexts.
     for layer in range(2):

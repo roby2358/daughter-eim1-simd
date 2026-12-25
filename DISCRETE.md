@@ -72,10 +72,28 @@ output projection inside the weighted sum works because it is linear.
 
 The discrete approximation groups those results into 16 frequency-weighted
 classes. A score lookup uses the query group, the source group and a flag
-saying whether the two characters are identical. The two key halves can independently restore exact scores for
-2,048 ordered pairs. Those rules determine **addressing**, the weight
+saying whether the two characters are identical. The head uses exact scores for recent
+key halves. The previous fixed pair exceptions remain in legacy
+calibration only. Those rules determine **addressing**, the weight
 given to each source. The following calculation determines **retrieval**,
 the vector each source contributes.
+
+### When an individual character stays exact
+
+Let n be the number of visible tokens including the query. A source
+at lag d contributes a current key and, except at position zero,
+a key from its preceding character. Both heads use this test.
+
+| Read | Exact when | Otherwise |
+|---|---|---|
+| Current key score | 2d < floor((2n−1)/4) | Group pair and equality |
+| Preceding key score | 2d+1 < floor((2n−1)/4) | Group pair and equality |
+| Value after output projection | d < floor(n/4) | Group mean + rank-eight correction |
+
+For nine visible tokens, four key halves and two values are exact.
+For fewer than four tokens no values are exact. We recompute the
+cutoffs for each query, including during incremental generation.
+All sources participate in the same causal softmax.
 
 ### What a character adds to its group
 
@@ -89,8 +107,8 @@ safetensors, then `just build` to include them in the executable.
 | Operation | From | To |
 |---|---|---|
 | R Bᵀ at startup | 384 deviations from group means | Eight coordinates per character |
-| A C during inference, with C = R Bᵀ | Attention weights over source positions | Eight weighted coordinates per query, using the corresponding rows of C |
-| (A C) B | Weighted coordinates | 128-number correction added to the weighted group means |
+| A C during inference, with C = R Bᵀ | Attention weights on older positions, zero on exact reads | Eight weighted coordinates per query, using the corresponding rows of C |
+| (A C) B | Weighted coordinates | 128-number correction added to the weighted older group means alongside exact recent writes |
 
 For example, 風 and 吹 share a group. The former approximation gave
 ordinary members of that group identical writes. Now even when they
@@ -113,14 +131,14 @@ left₀(雨, 風) + right₀(雨, 吹) + position₀[8, 3]
 ```
 
 In the frequency partition, 雨 belongs to group 15 and both 風 and 吹
-belong to group 16. Neither ordered pair is an exception. The head reads
+belong to group 16. The lag of five places both halves outside the exact window. The head reads
 two different tables at the same group coordinates. The position term
 adds **−4.024** at this five-character distance.
 
 ### Head 1 · Shallower distance penalty
 
 `table_head(n, begin, 1, w_position_1)` uses the same character IDs and
-exception flags with its own learned scores and vectors.
+distance cutoffs with its own learned scores and vectors.
 
 ```text
 left₁(雨, 風) + right₁(雨, 吹) + position₁[8, 3]
@@ -243,9 +261,9 @@ Run `just notebook` to inspect differences across the cached passages.
 | Mode | Layer 0 heads | Layer 1 heads | Pointer and decoder | Agreement with Daughter |
 |---|---|---|---|---:|
 | `exact` | Exact pair tables | Original projections | Original | 100.00% |
-| `corrected` | Group means + rank 8 | Original projections | Original | 92.08% |
-| `intertwined` | Group means + rank 8 | Signed rank 64 | Original | 91.35% |
-| `discrete` | Group means + rank 8 | Signed rank 64 | Copy rules and decoder correction | 85.07% |
+| `corrected` | Recent exact, older grouped + rank 8 | Original projections | Original | 95.78% |
+| `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | Original | 94.17% |
+| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 86.30% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use the same two-layer architecture. The final transition

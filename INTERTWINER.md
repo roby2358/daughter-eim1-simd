@@ -124,7 +124,7 @@ interval for the gain was 3.08 to 6.11 percentage points. That recovered
 40.6% of the gap to exact values, below the original 80% target.
 
 There is a precise linear identity here. Let R contain the deviations
-from group means at the source positions, A the fixed attention weights
+from group means at the source positions, A the attention weights with recent entries zeroed
 and B the eight orthonormal rows for one head. Then
 
     A (R Bᵀ) = (A R) Bᵀ
@@ -136,6 +136,26 @@ any such basis. The empirical question is how much useful information
 this particular basis retains. The rank-64 experiment below asks a
 harder question because its projection can change A itself.
 
+## Where the projection applies
+
+[Ex93](https://github.com/roby2358/agi2/tree/main/poyaysis/ex93) let
+individual characters bypass the group rule. This improved agreement
+but used exact scores for nearly 94% of poem lookups. Ex94–96 counted
+the actual reads and tested selection by error, frequency and distance.
+
+In the current first layer, let M select the recent value positions,
+W be the original source writes and G their group means. With B as
+above, the update for attention weights A is
+
+    (A ⊙ M) W + (A ⊙ (1 − M)) (G + (W − G) Bᵀ B)
+
+Here ⊙ multiplies corresponding entries. The key halves have their own
+[distance rules](DISCRETE.md#when-an-individual-character-stays-exact)
+before softmax. This makes the choice of representation depend on the
+query as well as the source. We have not established an intertwining
+identity for this conditional operation. The second-layer rank-64
+projection and its reduced attention operators remain fixed.
+
 ## What survived
 
 On the ex85 review set with the updated C simulator, a smoothed last-two-character table disagreed
@@ -144,10 +164,10 @@ positions separately. All programs saw identical prefixes.
 
 | Measurement on table misses | Signed C intertwiner |
 |---|---:|
-| Centered write energy captured by the projection | 74.30% |
+| Centered write energy captured by the projection | 74.34% |
 | Local projected skill, using the same incoming state | 0.9898 |
-| Projected skill against Daughter's own run | 0.9391 |
-| Same next-character choice as Daughter | 84.62% |
+| Projected skill against Daughter's own run | 0.9726 |
+| Same next-character choice as Daughter | 88.64% |
 | Same choice after restoring original first-layer attention alone | 92.25% |
 
 Local skill is one minus the sum of squared differences between the
@@ -157,17 +177,15 @@ of the full centered write. A skill of 0.9898 says very little about
 the discarded quarter of the energy. It also leaves upstream errors
 out of the comparison.
 
-With the former 32 exceptions the local skill was 0.9892, but skill
-against Daughter's own run was 0.8956. The rank-eight correction
-brought the latter to 0.9391 and raised agreement from 78.14% to
-84.62%. The second-layer algorithm stayed fixed. Better incoming
-states accounted for most of the improvement in projected skill.
+With rank-eight values at every distance, local skill was also
+0.9898. The recent-quarter rule raised skill against Daughter's own
+run from 0.9391 to 0.9726 and agreement from 84.62% to 88.64%.
+This improvement came from changing the incoming states.
 
-Restoring the original first-layer attention still gained 7.63
-percentage points (paired sequence bootstrap 95% interval 6.64 to
-8.67). Restoring the original second-layer attention alone gained
-2.36 points. The first layer remains the larger source of recoverable
-error in these two interventions. These gains need not add together.
+Restoring first-layer attention alone gained 3.61 percentage points
+(paired 95% interval +2.85 to +4.38). Restoring second-layer attention
+alone gained 3.32 points (+2.56 to +4.09). These effects are now
+similar in size. They need not add together.
 
 ## Where to look
 

@@ -37,8 +37,8 @@ def _(mo):
             mo.md("""
     # Daughter · Where do the poems diverge?
     Compare the original PyTorch poetry model with four C programs.
-    **Exact** reproduces the checkpoint. **Corrected** groups the first layer into
-    16 classes with pair exceptions and eight extra value coordinates per character per head. **Intertwined** uses rank-64 second-layer attention and signed routes in both feed-forward networks.
+    **Exact** reproduces the checkpoint. **Corrected** reads the most recent quarter exactly
+    in the first attention layer and uses 16 groups with rank-eight corrections farther back. **Intertwined** uses rank-64 second-layer attention and signed routes in both feed-forward networks.
     **Discrete** adds copy rules and recent-context decoder corrections.
     """),
             view,
@@ -293,13 +293,47 @@ def _(mo):
 
 @app.cell
 def _(mo):
+    length = mo.ui.slider(1, 128, value=64, show_value=True, label="Visible tokens")
+    mo.vstack([mo.md("""
+    ### What stays exact in the first layer?
+    Move the slider to inspect the latest query in either head.
+    Older sources stay visible. Their scores use group rules and their
+    values combine a group mean with eight character coordinates.
+    """), length])
+    return (length,)
+
+
+@app.cell
+def _(go, length, mo):
+    _n = length.value
+    _lag = list(range(_n - 1, -1, -1))
+    _k = (2 * _n - 1) // 4
+    _rows = [
+        [int(2*d < _k) for d in _lag],
+        [None] + [int(2*d + 1 < _k) for d in _lag[1:]],
+        [int(d < _n//4) for d in _lag],
+    ]
+    _fig = go.Figure(go.Heatmap(
+        z=_rows, x=list(range(_n)), y=["Current key", "Previous key", "Value"],
+        zmin=0, zmax=1, colorscale=[[0,"#c4cede"],[1,"#16847a"]],
+        showscale=False, hoverongaps=False, ygap=3,
+        text=[[("Exact" if v else "Grouped") for v in row] for row in _rows],
+        hovertemplate="Position %{x} · %{y} · %{text}<extra></extra>",
+    ))
+    _fig.update_layout(height=205, margin=dict(t=10,b=40), xaxis_title="Source position, oldest to newest")
+    mo.vstack([mo.md(f"**{_k} exact key halves · {_n//4} exact values** per head. Green is exact. Gray is grouped. Position zero has no previous key."), mo.ui.plotly(_fig)])
+    return
+
+
+@app.cell
+def _(mo):
     corpus = mo.ui.radio(["poems", "balanced"], value="poems", inline=True, label="Review set")
     selection = mo.ui.radio(["all", "miss", "both"], value="miss", inline=True, label="Positions")
     strategy = mo.ui.radio(["intertwined", "discrete"], value="intertwined", inline=True, label="Starting mode")
     mo.vstack([
         mo.md("""
         ### Which substitution changes the prediction?
-        This ex80 study rerun with rank-8 values holds the prefix fixed. **Miss** selects positions where a
+        This ex80 study rerun with recent-quarter reads holds the prefix fixed. **Miss** selects positions where a
         last-two-character table disagrees with Daughter. **Both** also requires disagreement
         when we remove the original second-layer attention. Each row restores one original
         component at every position. The changes are independent comparisons to the starting mode.
@@ -358,7 +392,7 @@ def _(corpus, go, mo, retrieval, selection):
                        height=360, margin=dict(t=15))
     mo.vstack([
         mo.md(f"""
-        ### What do the first two heads retrieve?
+        ### Earlier experiment · What do the first two heads retrieve?
         **{corpus.value} · {_key} · {_data['counts'][_key]:,} positions** using the selectors above.
         This [ex87 comparison](https://github.com/roby2358/agi2/tree/main/poyaysis/ex87)
         holds **addressing** (which sources receive weight) and **transformation**
@@ -367,7 +401,7 @@ def _(corpus, go, mo, retrieval, selection):
         budget of 8,192 correction coefficients.
         """),
         mo.ui.plotly(_fig),
-        mo.md("Seeds 87000–87002. The starting mode selector applies only to the component study above. Exact values still use approximate addressing."),
+        mo.md("Seeds 87000–87002. This historical sweep uses the old fixed pair exceptions. The starting mode selector applies only to the component study above. Exact values still use approximate addressing."),
     ])
     return
 

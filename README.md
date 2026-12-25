@@ -2,7 +2,7 @@
 
 How does Daughter decide what to copy when it writes Chinese poetry?
 This project reconstructs the EIM1 Daughter transformer in C, then
-uses 16 character groups with rank-8 corrections in the first layer and a
+keeps recent first-layer reads exact, groups older sources and uses a
 [rank-64 intertwiner](INTERTWINER.md) in the second. You can compare
 the original model with three approximations and inspect where their
 predictions diverge.
@@ -159,8 +159,8 @@ The comparison runs before temperature and unknown-character filtering.
 | Mode | Computation |
 |---|---|
 | `exact` | All first-layer pairs tabulated exactly, original second layer and pointer |
-| `corrected` | First-layer means for 16 groups with 2,048 pair exceptions and a rank-8 value correction per head, original second layer and pointer |
-| `intertwined` | Same rank-8 first layer, rank-64 signed second-layer attention, signed feed-forward routes and neural pointer |
+| `corrected` | Recent quarter exact, older sources use 16 groups and rank-8 corrections, original second layer and pointer |
+| `intertwined` | Same recent-quarter first layer, rank-64 signed second-layer attention, signed feed-forward routes and neural pointer |
 | `discrete` | Intertwined computation plus copy rules and vocabulary correction |
 
 The former `combined` mode survives as an experimental control in ex80.
@@ -168,6 +168,22 @@ All modes retain residual additions, positional biases and joint
 vocabulary/copy softmax. Exact and corrected use dense feed-forward
 matrices. The [ex80 group sweep](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80#how-many-first-layer-groups)
 varied group count from 2 to 384 under seven exception budgets.
+
+### Which reads stay exact?
+
+Each first-layer head spends its exact reads on the most recent quarter
+of the visible prefix. With 64 visible characters, that means 31 of 127
+key halves and 16 of 64 values. Earlier characters still participate in
+attention. The same character can therefore supply an exact value in
+one sentence position and a group-based value in another. Try the
+visible-length slider in `just notebook`.
+
+[Ex95](https://github.com/roby2358/agi2/tree/main/poyaysis/ex95) found
+that this rule beat ranking the errors of individual characters and
+pairs. [Ex96](https://github.com/roby2358/agi2/tree/main/poyaysis/ex96)
+replicated the result and found no reliable benefit from dividing the
+budget differently between heads. The rule needs no priority table.
+This executable still holds the full checkpoint and exact tables.
 
 ### Why eight coordinates?
 
@@ -187,10 +203,10 @@ and both signed feed-forward networks fixed.
 
 | Configuration | Copy scores | Vocabulary correction | Top choice | TV from exact | Copy mass |
 |---|---|---|---:|---:|---:|
-| intertwined | Original | Off | 少 27.53% | 0.1792 | 1.07% |
-| pointer | Rules | Off | 少 27.62% | 0.1793 | 0.77% |
-| decoder | Original | On | 少 23.66% | 0.1602 | 1.15% |
-| discrete | Rules | On | 少 23.74% | 0.1606 | 0.83% |
+| intertwined | Original | Off | 少 28.31% | 0.1593 | 0.89% |
+| pointer | Rules | Off | 少 28.36% | 0.1595 | 0.70% |
+| decoder | Original | On | 少 24.47% | 0.1319 | 0.96% |
+| discrete | Rules | On | 少 24.52% | 0.1326 | 0.76% |
 
 For this prefix the vocabulary correction brings the distribution
 closer to Daughter while leaving the top choice unchanged.
@@ -209,7 +225,7 @@ fit on the first 192. The build embeds the projection and IDs in C.
 
 On first use of the output rules, the program fits them on all 768
 sequences. To keep ex85's decoder correction fixed, this calibration
-still uses the original 32 value exceptions and the earlier three-character lookup in [context.c.in](context.c.in).
+still uses the original 2,048 pair exceptions, 32 value exceptions and the earlier three-character lookup in [context.c.in](context.c.in).
 All four public modes bypass that lookup when predicting on your prompt.
 
 ## Discrete pointer
@@ -265,9 +281,9 @@ with equal counts of every token across the batch (seed 8142).
 | Mode | Poem agreement | Differences out of 12,288 | Balanced agreement |
 |---|---:|---:|---:|
 | `exact` | 100% | 0 | 100% |
-| `corrected` | 92.08% | 973 | 85.74% |
-| `intertwined` | 91.35% | 1,063 | 84.64% |
-| `discrete` | 85.07% | 1,835 | 83.76% |
+| `corrected` | 95.78% | 518 | 96.29% |
+| `intertwined` | 94.17% | 716 | 93.23% |
+| `discrete` | 86.30% | 1,684 | 89.88% |
 
 Corrected has the best poem agreement among approximations. Intertwined
 is the default so you can study the projection and signed routes while
@@ -284,22 +300,20 @@ The ordinary REPL uses its own random generator.
 | Mode | Different positions out of 2,048 | Median first difference |
 |---|---:|---:|
 | `exact` | 0 | None |
-| `corrected` | 1,138 | 6 |
-| `intertwined` | 1,218 | 4.5 |
-| `discrete` | 1,323 | 2.5 |
+| `corrected` | 1,084 | 6.5 |
+| `intertwined` | 1,040 | 12 |
+| `discrete` | 1,276 | 3 |
 
 Positions start at one and exclude the opening. A single insertion can
 shift many later comparisons. The median excludes identical sequences.
 These counts depend on the sampled openings and draws.
 
-With the former 32 value exceptions, `intertwined` agreed on 88.09%
-of shared poem positions and differed at 1,274 sampled positions.
-Rank 8 removed 401 shared-prefix errors and 56 sampled differences.
-For `discrete`, shared-prefix errors also fell (2,101 to 1,835), yet
-sampled differences rose from 1,232 to 1,323. The median first difference
-moved from 3.5 to 2.5. An early change gives the model a different
-history, so greater next-character agreement can still lead to earlier
-divergence. These numbers measure fidelity, not literary quality.
+The earlier rank-8 version of `intertwined` used fixed exceptions for
+scores and grouped values at every distance. Switching to the recent
+quarter raised shared-prefix agreement from 91.35% to 94.17%.
+On the same sampled openings the median first difference moved from
+4.5 to 12 and character differences fell from 1,218 to 1,040.
+These results measure fidelity to Daughter, not literary quality.
 
 On a separate set of 803 test positions, `exact` matched the reference
 top choice throughout. The largest absolute log probability difference
