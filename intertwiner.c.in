@@ -1,0 +1,107 @@
+// ex84/85. The last affine coordinate accounts for the missing state mean.
+enum { RANK = 64, AUG = RANK + 1 };
+_Static_assert(D == 2 * RANK, "Expected half-width split keys");
+typedef double Compact[AUG];
+static const Row lift[AUG] = {
+/*@BASIS@*/
+};
+static const Row restore = { /*@RESTORE@*/ };
+typedef struct {
+    signed char code[AUG];
+    double scale;
+} SignedColumn;
+typedef struct {
+    SignedColumn prev[AUG], curr[AUG], value[RANK];
+    const double *position;
+} ReducedHead;
+static ReducedHead reduced[2];
+static Compact compact[T], writes[2][T];
+
+static void bin_column(SignedColumn *column, const Compact a) {
+    double peak = 0;
+    for (int k = 0; k < AUG; k++)
+        peak = fmax(peak, fabs(a[k]));
+    column->scale = peak / FF_LIMIT;
+    for (int k = 0; k < AUG; k++)
+        column->code[k] = peak ? (signed char)nearbyint(a[k] / column->scale) : 0;
+}
+
+static double signed_sum(const SignedColumn *column, const Compact in) {
+    double bins[FF_LIMIT + 1] = {0};
+    for (int k = 0; k < AUG; k++) {
+        int b = column->code[k];
+        bins[abs(b)] += b < 0 ? -in[k] : in[k];
+    }
+    double total = 0, suffix = 0;
+    for (int b = FF_LIMIT; b; b--) {
+        suffix += bins[b];
+        total += suffix;
+    }
+    return total * column->scale;
+}
+
+// Fold the affine lift and output projection into the original head once.
+static void compile_reduced(int index, const double *q, const double *key,
+                            const double *v, const double *o, const double *pos) {
+    ReducedHead *r = &reduced[index];
+    Row query[AUG], keys[AUG], values[AUG], temp;
+    r->position = pos;
+    for (int k = 0; k < AUG; k++) {
+        linear(query[k], q, lift[k]);
+        linear(keys[k], key, lift[k]);
+        linear(temp, v, lift[k]);
+        linear(values[k], o, temp);
+    }
+    for (int j = 0; j < AUG; j++) {
+        Compact prev, curr, write;
+        for (int k = 0; k < AUG; k++) {
+            prev[k] = dot_n(query[k], keys[j], RANK) / sqrt(D);
+            curr[k] = dot_n(query[k]+RANK, keys[j]+RANK, RANK) / sqrt(D);
+            write[k] = dot(values[k], lift[j]);
+        }
+        bin_column(&r->prev[j], prev);
+        bin_column(&r->curr[j], curr);
+        if (j < RANK)
+            bin_column(&r->value[j], write);
+    }
+}
+
+static double compact_dot(const Compact a, const Compact b) {
+    return dot_n(a, b, RANK) + a[RANK] * b[RANK];
+}
+
+static void intertwined_attention(int n, int begin) {
+    // PCA columns are orthonormal and the affine offset is perpendicular.
+    const double offset2 = dot(lift[RANK], lift[RANK]);
+    for (int t = begin; t < n; t++) {
+        for (int i = 0; i < RANK; i++)
+            compact[t][i] = dot(x[t], lift[i]);
+        compact[t][RANK] = 1;
+        double rms = sqrt((dot_n(compact[t], compact[t], RANK) + offset2) / D + 1e-6);
+        for (int i = 0; i < AUG; i++)
+            compact[t][i] /= rms;
+        Compact sum = {0};
+        for (int index = 0; index < 2; index++) {
+            const ReducedHead *r = &reduced[index];
+            Compact prev, curr;
+            double a[T];
+            for (int i = 0; i < AUG; i++) {
+                prev[i] = signed_sum(&r->prev[i], compact[t]);
+                curr[i] = signed_sum(&r->curr[i], compact[t]);
+                if (i < RANK)
+                    writes[index][t][i] = signed_sum(&r->value[i], compact[t]);
+            }
+            for (int j = 0; j <= t; j++)
+                a[j] = compact_dot(curr, compact[j]) + r->position[t*T+j]
+                     + (j ? compact_dot(prev, compact[j-1]) : 0);
+            softmax(a, t+1);
+            for (int j = 0; j <= t; j++)
+                for (int i = 0; i < RANK; i++)
+                    sum[i] += a[j] * writes[index][j][i];
+        }
+        memcpy(add[t], restore, sizeof(Row));
+        for (int i = 0; i < RANK; i++)
+            for (int k = 0; k < D; k++)
+                add[t][k] += sum[i] * lift[i][k];
+    }
+}

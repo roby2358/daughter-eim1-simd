@@ -10,7 +10,7 @@ class Generation(unittest.TestCase):
     def test_incremental(self):
         text = "~我愛你，你愛我。" * 10 + "".join(json.loads(Path("build/config.json").read_text())["vocab"])
         prompts = [text[:n] for n in (1, 64, 128, 129, 193, 245)]
-        for mode in ("exact", "corrected", "combined", "discrete"):
+        for mode in ("exact", "corrected", "intertwined", "discrete"):
             with self.subTest(mode=mode):
                 cmd = ["build/daughter", "--mode", mode]
                 batch = subprocess.check_output([*cmd, "--check", *prompts])
@@ -23,10 +23,10 @@ class Generation(unittest.TestCase):
             input="/compare 夢裏我還有多\n/ablate 夢裏我還有多\n/quit\n", text=True
         )
         rows = [line.removeprefix("> ") for line in result.splitlines() if " TV " in line]
-        self.assertEqual(len(rows), 10)
+        self.assertEqual(len(rows), 9)
         self.assertEqual([line.split()[1] for line in rows[4:]],
-                         ["exact", "combined", "pointer", "decoder", "both", "discrete"])
-        for i, j in [(0, 4), (2, 5), (3, 9)]:
+                         ["exact", "intertwined", "pointer", "decoder", "discrete"])
+        for i, j in [(0, 4), (2, 5), (3, 8)]:
             self.assertEqual(rows[i], rows[j].split("   copy")[0])
         for line in rows[4:]:
             fields = line.split()

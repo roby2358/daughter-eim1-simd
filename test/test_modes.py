@@ -10,40 +10,37 @@ import torch
 from daughter import Daughter, rms_norm
 
 
-def recent(ids, d):
-    return torch.nn.functional.pad(ids, (d, 0), value=384)[:, : ids.size(1)]
+def rounded(w):
+    scale = w.abs().amax(0) / 15
+    return (w / scale.masked_fill(scale == 0, 1)).round() * scale
 
 
-def mean_by(index, x, n, shrink):
-    sums = torch.zeros((n, 128), dtype=x.dtype)
-    sums.index_add_(0, index.flatten(), x.reshape(-1, 128))
-    counts = index.flatten().bincount(minlength=n)
-    return sums / (counts + shrink).clamp_min(1)[:, None]
-
-
-def contextual_inputs(m, ids):
-    # Independently reconstruct short histories in hidden space, then
-    # let PyTorch do the original projections instead of table lookups.
-    fit = torch.tensor(np.loadtxt("calibration.txt", dtype=np.int64))
-    x = m.embed[fit]
-    norm = rms_norm(x)
+def reduced(m, x):
+    # Independent dense calculation with rounded coefficients.
+    data = json.loads(Path("projection.json").read_text())
+    b = x.new_tensor(data["basis"] + [data["offset"]])
+    u = b[:-1].T
+    z = torch.cat((x @ u, torch.ones_like(x[:, :, :1])), 2)
+    h = z / ((z @ b).square().mean(2, keepdim=True) + 1e-6).sqrt()
+    n = x.size(1)
+    total = 0
     for i in range(2):
-        key = f"layers.0.heads.{i}"
-        a = m._scores(norm, key, i).softmax(-1)
-        x = x + a @ (norm @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
-    h = rms_norm(
-        x + (rms_norm(x) @ m.W["layers.0.first"].T).relu() @ m.W["layers.0.second"].T
-    )
-    base = mean_by(fit, h, 385, 0)
-    residual = h - base[fit]
-    prior = mean_by(recent(fit, 1), residual, 385, 0)
-    older = mean_by(recent(fit, 2), residual - prior[recent(fit, 1)], 385, 0)
-    delta = mean_by(fit * 385 + recent(fit, 1), residual, 384 * 385, 3)
-    common = base[ids] + older[recent(ids, 2)]
-    return common + prior[recent(ids, 1)], common + delta[ids * 385 + recent(ids, 1)]
+        q, k, v, o = [m.W[f"layers.1.heads.{i}.{name}"].T for name in "qkvo"]
+        prev, curr = [
+            rounded((b @ q)[:, s] @ (b @ k)[:, s].T / 128**0.5)
+            for s in (slice(64), slice(64, None))
+        ]
+        scores = h @ curr @ h.transpose(1, 2)
+        scores[:, :, 1:] += h @ prev @ h[:, :-1].transpose(1, 2)
+        scores += m.W[f"position.{i}"][:n, :n]
+        a = scores.masked_fill(
+            torch.ones(n, n, dtype=torch.bool).triu(1), -torch.inf
+        ).softmax(-1)
+        total += a @ (h @ rounded(b @ v @ o @ u))
+    return total @ u.T + x.new_tensor(data["restore"])
 
 
-def reference(m, ids, group, combined):
+def reference(m, ids, group, intertwined):
     labels = torch.tensor(group["labels"])
     class_of = torch.nn.functional.one_hot(labels).double()
     averages = class_of / class_of.sum(0)
@@ -81,19 +78,27 @@ def reference(m, ids, group, combined):
     # The pinned model accepts its input embeddings as a lookup. Replay the
     # remainder explicitly to retain duplicate characters and their contexts.
     for layer in range(2):
-        if layer:
-            norm, values = (
-                contextual_inputs(m, ids) if combined else (rms_norm(x), rms_norm(x))
-            )
+        if layer and intertwined:
+            x = x + reduced(m, x)
+        elif layer:
+            norm = rms_norm(x)
             for i in range(2):
                 key = f"layers.1.heads.{i}"
                 att = m._scores(norm, key, i).softmax(2)
-                x = x + att @ (values @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
-        x = (
-            x
-            + (rms_norm(x) @ m.W[f"layers.{layer}.first"].T).relu()
-            @ m.W[f"layers.{layer}.second"].T
-        )
+                x = x + att @ (norm @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
+        first, second = [
+            m.W[f"layers.{layer}.{name}"].T for name in ("first", "second")
+        ]
+        if intertwined:
+            first = rounded(first)
+            if layer:
+                second = rounded(second)
+            else:
+                paths = torch.tensor(
+                    json.loads(Path("feedforward.json").read_text())["paths"]
+                )
+                second = sum(rounded(second * (paths == i)[:, None]) for i in range(3))
+        x = x + (rms_norm(x) @ first).relu() @ second
     x = rms_norm(x)
     both = torch.cat(
         (x @ m.unembed.T + m.W["bias"][: ids.size(1)], m._scores(x, "pointer", 2)), 2
@@ -128,7 +133,7 @@ class Rules(unittest.TestCase):
             )
             torch.testing.assert_close(actual, expected, atol=1e-10, rtol=0)
 
-    def test_combined(self):
+    def test_intertwined(self):
         torch.set_num_threads(1)
         model = Daughter.load("build")
         group = json.loads(Path("groups.json").read_text())["frequency"]
@@ -142,7 +147,7 @@ class Rules(unittest.TestCase):
             windows.append(ids)
         expected = reference(model, torch.tensor(windows[:3]), group, True)
         raw = subprocess.check_output(
-            ["build/daughter", "--mode", "combined", "--check", *prompts]
+            ["build/daughter", "--mode", "intertwined", "--check", *prompts]
         )
         actual = torch.frombuffer(bytearray(raw), dtype=torch.float64).reshape(-1, 384)
         torch.testing.assert_close(
@@ -151,10 +156,12 @@ class Rules(unittest.TestCase):
         tail = reference(model, torch.tensor([windows[-1]]), group, True)
         torch.testing.assert_close(actual[384:], tail[0], atol=1e-10, rtol=0)
 
-    def test_discrete_default(self):
+    def test_intertwined_default(self):
         prompt = ("~春風吹過山，秋雨落在江。" * 12)[:128]
         args = ["--check", prompt, prompt[:64]]
-        raw = subprocess.check_output(["build/daughter", "--mode", "discrete", *args])
+        raw = subprocess.check_output(
+            ["build/daughter", "--mode", "intertwined", *args]
+        )
         lp = np.frombuffer(raw, dtype="<f8").reshape(-1, 384)
         np.testing.assert_allclose(np.exp(lp).sum(1), 1, atol=1e-12, rtol=0)
         np.testing.assert_allclose(lp[:64], lp[128:], atol=1e-10, rtol=0)

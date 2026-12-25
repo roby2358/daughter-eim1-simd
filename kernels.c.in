@@ -99,7 +99,7 @@ static void head(int n, int begin, int index, const double *q, const double *key
 
 static void feedforward(int n, int begin, const double *first, const double *second) {
     int layer = first == w_layers_1_first;
-    int routed = mode == DISCRETE;
+    int routed = mode == INTERTWINED || mode == DISCRETE || mode == LEGACY_ROUTED;
 #ifdef DAUGHTER_DENSE_REFERENCE
     routed = 0;  // ex81's external probe supplies its own routes.
 #endif
@@ -175,9 +175,10 @@ static void first_layer(int n, int begin) {
 }
 
 /*@CONTEXT@*/
+/*@REDUCED@*/
 
 static void layers(int n, int begin) {
-    int contextual = mode >= COMBINED;
+    int contextual = mode == LEGACY || mode == LEGACY_ROUTED;
     if (contextual)
         prepare_context();
     first_layer(n, begin);
@@ -185,6 +186,8 @@ static void layers(int n, int begin) {
         clear_attention(n, begin);
         for (int i = 0; i < 2; i++)
             context_head(n, begin, i);
+    } else if (mode == INTERTWINED || mode == DISCRETE) {
+        intertwined_attention(n, begin);
     } else {
         /*@SECOND@*/
     }
@@ -315,7 +318,7 @@ void daughter_compare(const char *prompt, FILE *out) {
 }
 
 void daughter_ablate(const char *prompt, FILE *out) {
-    static const char *const names[] = {"combined", "pointer", "decoder", "both"};
+    static const char *const names[] = {"intertwined", "pointer", "decoder", "discrete"};
     int save = mode, n = encode(prompt, 0);
     if (!n)
         return;
@@ -323,14 +326,11 @@ void daughter_ablate(const char *prompt, FILE *out) {
     mode = EXACT;
     forward(n, 0);
     report(out, "exact", n - 1, ref, 1);
-    mode = COMBINED;
+    mode = INTERTWINED;
     for (int flags = 0; flags <= BOTH_RULES; flags++) {
         forward_range(n, 0, flags);
         report(out, names[flags], n - 1, ref, 1);
     }
-    mode = DISCRETE;
-    forward(n, 0);
-    report(out, "discrete", n - 1, ref, 1);
     mode = save;
 }
 

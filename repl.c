@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "/quit"))
             break;
         if (!strcmp(line, "/help")) {
-            puts("+ /mode exact|corrected|combined|discrete   Select attention mode");
+            puts("+ /mode exact|corrected|intertwined|discrete   Select strategy (default intertwined)");
             puts("+ /ff PROMPT   Compare exact and discrete feed-forward activations");
             puts("+ /unit LAYER UNIT PROMPT   Inspect a neuron and its output neighbors");
             puts("+ /swap PROMPT   Exchange recognition and expression for L1 units 58 and 123");

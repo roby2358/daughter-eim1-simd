@@ -101,7 +101,7 @@ def lower(source, config):
     methods = {
         node.name: node for node in cls.body if isinstance(node, ast.FunctionDef)
     }
-    init, forward, projections = [], [], []
+    init, forward, projections, reduced_heads = [], [], [], []
     tables = {"self.embed": "embed", "self.unembed": "readout"}
     for target, expr, env in assignments(methods["__init__"].body, {}):
         if target in tables:
@@ -125,6 +125,9 @@ def lower(source, config):
                 init.append(f"    compile_head({i}, {q}, {k}, {v}, {o});")
                 forward.append(f"    table_head(n, begin, {i}, {position});")
             else:
+                reduced_heads.append(
+                    f"    compile_reduced({env['i']}, {q}, {k}, {v}, {o}, {position});"
+                )
                 projections.append(
                     f"    compile_context({env['i']}, fit, {q}, {k}, {v}, {o}, {position});"
                 )
@@ -147,7 +150,7 @@ def lower(source, config):
     if config["layers"] != 2 or config["heads"] != 2:
         raise ValueError("Expected two layers of two heads")
     return {
-        "INIT": init,
+        "INIT": init + reduced_heads,
         "FIRST": forward[:4],
         "SECOND": forward[4:7],
         "FINISH": forward[7:8],
@@ -201,6 +204,16 @@ def main():
     template = template.replace("/*@FEEDFORWARD@*/", kernels)
     template = template.replace("/*@CONTEXT@*/", Path("context.c.in").read_text())
     template = template.replace("/*@POINTER@*/", Path("pointer.c.in").read_text())
+    projection = json.loads(Path("projection.json").read_text())
+    basis = projection["basis"] + [projection["offset"]]
+    if len(basis) != 65 or any(len(row) != 128 for row in basis + [projection["restore"]]):
+        raise ValueError("Expected rank-64 projection of width 128")
+    def literals(row):
+        return ", ".join(x.hex() for x in row)
+    reduced = Path("intertwiner.c.in").read_text()
+    reduced = reduced.replace("/*@BASIS@*/", ",\n".join("{" + literals(row) + "}" for row in basis))
+    reduced = reduced.replace("/*@RESTORE@*/", literals(projection["restore"]))
+    template = template.replace("/*@REDUCED@*/", reduced)
     rows = [
         list(map(int, line.split()))
         for line in Path("calibration.txt").read_text().splitlines()

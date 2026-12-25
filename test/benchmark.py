@@ -20,7 +20,7 @@ def draw(m, seed):
     return ids
 
 
-MODES = ("exact", "corrected", "combined", "discrete")
+MODES = ("exact", "corrected", "intertwined", "discrete")
 
 
 def texts(model, rows):

@@ -141,7 +141,7 @@ static void fit_decoder(void) {
         layers(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++)
             normalize(original[t], x[t]);
-        mode = COMBINED;
+        mode = LEGACY;
         layers(LENGTH, 0);
         for (int t = 0; t < LENGTH; t++) {
             int g = cues[t].topic;

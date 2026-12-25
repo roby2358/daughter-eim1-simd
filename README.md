@@ -2,10 +2,10 @@
 
 How does Daughter decide what to copy when it writes Chinese poetry?
 This project reconstructs the EIM1 Daughter transformer in C, then
-replaces learned attention calculations with character groups, short
-history tables and explicit copy rules. Signed routes replace all four
-feed-forward matrix products during discrete generation. Inspect each change
-and see where its predictions diverge from the original.
+uses 16 character groups in the first layer and a
+[rank-64 intertwiner](INTERTWINER.md) in the second. You can compare
+the original model with three approximations and inspect where their
+predictions diverge.
 
 The most discrete version is a **hybrid neural-symbolic model**. We can
 trace where it retrieves information. The embeddings, both feed-forward
@@ -69,12 +69,19 @@ and move the sequence slider to inspect a row. The notebook highlights
 every differing character and outlines the first difference. See
 [Rebuild the comparison](#rebuild-the-comparison) for the measurements.
 
+The final chart uses [boundaries.json](boundaries.json), a separate
+component study. Choose the starting mode and the positions to compare.
+To refresh this chart, run `just cc-boundaries` in the sibling agi2
+repository under `poyaysis/ex80`, then copy its boundaries.json here.
+The notebook reads both caches offline.
+
 ## Inspect the 16 groups
 [How discrete mode works](DISCRETE.md) follows one prediction through all four attention heads, both feed-forward networks and the copy pointer.
 
-**The default is `discrete`.** It uses table lookups in all four attention
-heads, 31-level feed-forward routes, a rule-based copy pointer and a
-recent-group correction to the vocabulary scores. Run `just repl` and try these commands.
+**The default is `intertwined`.** It projects the live first-layer state
+into 64 coordinates, computes both second-layer attention writes there
+and retains the neural copy pointer. Both feed-forward networks use
+31-level signed routes. Run `just repl` and try these commands.
 
 ```text
 /ff 今夜我
@@ -153,62 +160,47 @@ The comparison runs before temperature and unknown-character filtering.
 |---|---|
 | `exact` | All first-layer pairs tabulated exactly, original second layer and pointer |
 | `corrected` | First-layer means for 16 groups with 2,048 pair and 32 value exceptions, original second layer and pointer |
-| `combined` | Corrected first layer plus contextual second-layer lookups, original pointer |
-| `discrete` | Combined heads, signed feed-forward routes, copy rules and vocabulary corrections |
+| `intertwined` | Grouped first-layer attention, rank-64 signed second-layer attention, signed feed-forward routes and neural pointer |
+| `discrete` | Intertwined computation plus copy rules and vocabulary correction |
 
-All modes retain the residual additions, positional bias tables and
-joint vocabulary/copy softmax. The first three modes and calibration
-use dense feed-forward matrices. Discrete generation uses signed routes. The program keeps
-the exact tables for calibration and comparison. The 16-group choice
-prioritizes inspecting the rules. The [ex80 group sweep](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80#how-many-first-layer-groups)
-varied group count from 2 to 384 under seven exception budgets. Group
-count alone understates the complexity. Each contextual head also has
-6,443 observed pair corrections plus a fallback and 18 score tables of
-385 × 385 entries each.
+The former `combined` mode survives as an experimental control in ex80.
+All modes retain residual additions, positional biases and joint
+vocabulary/copy softmax. Exact and corrected use dense feed-forward
+matrices. The [ex80 group sweep](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80#how-many-first-layer-groups)
+varied group count from 2 to 384 under seven exception budgets.
 
 ## Separate pointer and decoder changes
 
 Enter `/ablate 夢裏我還有多` or run `./build/daughter --ablate "夢裏我還有多"`.
-The exact model supplies the reference. All rows below use the combined attention heads.
-The first four use dense feed-forward matrices. The final row switches
-both networks to signed routing while keeping both output changes.
+The exact model favors 年 at 26.22%. These four runs hold attention
+and both signed feed-forward networks fixed.
 
 | Configuration | Copy scores | Vocabulary correction | Top choice | TV from exact | Copy mass |
 |---|---|---|---:|---:|---:|
-| combined | Original | Off | 少 31.26% | 0.2563 | 0.44% |
-| pointer | Rules | Off | 少 31.16% | 0.2544 | 0.78% |
-| decoder | Original | On | 少 27.97% | 0.2106 | 0.49% |
-| both | Rules | On | 少 27.86% | 0.2092 | 0.87% |
-| discrete | Rules | On | 少 27.81% | 0.2068 | 0.87% |
+| intertwined | Original | Off | 少 31.17% | 0.2415 | 0.58% |
+| pointer | Rules | Off | 少 31.10% | 0.2393 | 0.80% |
+| decoder | Original | On | 少 27.50% | 0.1946 | 0.64% |
+| discrete | Rules | On | 少 27.43% | 0.1921 | 0.88% |
 
-For this prefix the exact model favors 年 at 26.22%. Most of the
-reduction in total variation comes from the vocabulary correction.
-Every approximation still chooses 少. Other prefixes can behave differently.
+For this prefix the vocabulary correction brings the distribution
+closer to Daughter while leaving the top choice unchanged.
 
 Copy mass sums the probabilities of source positions before duplicate
 characters are merged. Vocabulary mass is the remainder. A character
 can receive probability from both paths. They share a softmax, so
 changing vocabulary scores alone can move the copy mass too.
 
-## Contextual lookup tables
+## Calibration
 
-On first use of any contextual mode (including `/compare`), the executable
-runs the exact first layer on 768 frozen, 64-token calibration sequences
-from ex80. [calibration.txt](calibration.txt) contains token IDs sampled
-from the pinned model at temperature 0.85 in batches of 96 using seeds
-8000 through 8007. The transpiler embeds the IDs in C. No additional
-model files, Python or network access are needed at runtime.
+[calibration.txt](calibration.txt) contains 768 sequences of 64 tokens
+sampled from the pinned model at temperature 0.85 in batches of 96
+using seeds 8000 through 8007. [The projection](INTERTWINER.md) was
+fit on the first 192. The build embeds the projection and IDs in C.
 
-[context.c.in](context.c.in) estimates the average normalized input for
-each character, then estimates successive corrections from the two
-preceding characters. It uses the original second-layer projections
-once to build score tables and value vectors. During generation each
-head adds scores for pairs of short histories and the positional bias,
-then applies softmax across all visible positions. Values include a
-correction for the preceding character pair, shrunk by n/(n+3) for
-n observations. Unseen pairs get zero correction. The tables remain
-in memory for the process lifetime. Calibration uses temporary memory
-that is released before generation.
+On first use of the output rules, the program fits them on all 768
+sequences. To keep ex85's decoder correction fixed, this calibration
+still runs the earlier three-character lookup in [context.c.in](context.c.in).
+All four public modes bypass that lookup when predicting on your prompt.
 
 ## Discrete pointer
 
@@ -237,7 +229,7 @@ Recent context uses the last eight visible positions, including the
 current one, with integer weights 8 through 1. Delimiters, spaces and
 unknown tokens get no vote. The most heavily weighted uniform group
 and the accumulated evidence for each source group index two copy
-tables. The decoder adds the mean exact-minus-combined logit residual
+tables. The decoder adds the mean exact-minus-legacy logit residual
 for the winning group, shrunk by n/(n+8). No evidence gives zero decoder
 adjustment. These are empirical group associations, not a semantic
 parser. All corrections come from the existing calibration batch, with
@@ -258,14 +250,13 @@ with equal counts of every token across the batch (seed 8142).
 |---|---:|---:|---:|
 | `exact` | 100% | 0 | 100% |
 | `corrected` | 88.90% | 1,364 | 78.03% |
-| `combined` | 87.11% | 1,584 | 75.36% |
-| `discrete` | 82.93% | 2,098 | 75.62% |
+| `intertwined` | 88.09% | 1,464 | 76.63% |
+| `discrete` | 82.90% | 2,101 | 76.53% |
 
-On the same 12,288 poem positions the earlier discrete program with
-dense feed-forward layers matched 10,189 reference choices. Signed
-routing matched 10,190. Mean TV went from 0.12216 to 0.12224. This is
-effectively unchanged fidelity. The value of the change is the ability
-to inspect the signed operations.
+Corrected has the best poem agreement among approximations. Intertwined
+is the default so you can study the projection and signed routes while
+keeping Daughter's original pointer. The [component study](INTERTWINER.md#what-survived)
+uses separate review sequences and isolates the cost of each substitution.
 
 For sampled poems we start from the first 32 openings (start marker
 plus six characters). Each program writes 64 characters and reads back
@@ -278,8 +269,8 @@ The ordinary REPL uses its own random generator.
 |---|---:|---:|
 | `exact` | 0 | None |
 | `corrected` | 1,224 | 6 |
-| `combined` | 1,112 | 5 |
-| `discrete` | 1,270 | 3 |
+| `intertwined` | 1,274 | 4 |
+| `discrete` | 1,232 | 3.5 |
 
 Positions start at one and exclude the opening. A single insertion can
 shift many later comparisons. The median excludes identical sequences.
@@ -323,7 +314,7 @@ width divisible by eight so each key half fills whole four-double vectors. [repl
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks
 all 384 log probabilities at 803 positions with absolute tolerance 1e-10.
-The tests also check corrected and combined modes against Python, window rollover, causality, normalization and paired sampling.
+The tests also check corrected and intertwined modes against Python, window rollover, causality, normalization and paired sampling.
 
 ## Model source
 

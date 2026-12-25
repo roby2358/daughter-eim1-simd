@@ -17,7 +17,7 @@ transpile:
 repl: build
     ./build/daughter
 
-poem prompt="" mode="discrete": build
+poem prompt="" mode="intertwined": build
     ./build/daughter --mode "$2" "$1"
 
 test: build
@@ -37,3 +37,6 @@ notebook:
 
 cc-features: transpile
     PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 probe_ff.py
+
+cc-projection: transpile
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 fit_projection.py

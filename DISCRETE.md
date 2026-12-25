@@ -4,14 +4,15 @@ Daughter has two layers. Each layer has two attention heads and one
 feed-forward network. A separate copy head, the **pointer**, gets a vote
 when the model chooses the next character.
 
-In `discrete` mode, the four attention heads look up scores and vectors.
+In `discrete` mode, layer 0 uses character groups and layer 1 uses a
+[rank-64 intertwiner](INTERTWINER.md).
 The pointer adds up rules about the text. **Both feed-forward networks
 use signed integer routes during generation.** Original matrices remain
-available for calibration and for the three other modes. Activations,
+available for calibration and for exact and corrected generation. Activations,
 scales, normalization, softmax, weighted sums and vocabulary projection
 still use floating-point arithmetic.
 
-[Matrix map](#what-each-matrix-maps-from-and-to) · [Layer 0](#layer-0--two-heads-reading-characters) · [Layer 1](#layer-1--two-heads-reading-short-histories)
+[Matrix map](#what-each-matrix-maps-from-and-to) · [Layer 0](#layer-0--two-heads-reading-characters) · [Layer 1](#layer-1--two-heads-reading-projected-states)
 
 ## Follow one prediction
 
@@ -47,8 +48,8 @@ emits C calls with the corresponding checkpoint weights. The generated
 program builds its tables in two stages.
 
 1. At startup, `daughter_init` builds the 384 input and readout vectors
-   and compiles both first-layer heads from the weights.
-2. On first use, the contextual heads and pointer calibrate against
+   and compiles the first-layer tables and reduced second-layer heads.
+2. On first use of output rules, the legacy lookup and pointer calibrate against
    the frozen model using the 768 sequences of 64 characters in
    [calibration.txt](calibration.txt). They estimate means and corrections
    without gradient training. The process reuses those tables for later prompts.
@@ -125,56 +126,29 @@ The two additions preserve the information already present in the state.
 Both 128 × 128 matrices come from the checkpoint. In discrete mode the
 products in this formula use the rounded coefficients described below.
 
-## Layer 1 · Two heads reading short histories
+## Layer 1 · Two heads reading projected states
 
-The same character can now have different vectors in different passages.
-A single entry for 雨 would lose the influence of 秋 and the comma.
+At 雨 the first layer has already written information about the passage
+into the residual. Each head reads 64 coordinates of that live state.
+The [intertwiner](INTERTWINER.md) explains how we select the coordinates
+and compile three signed maps for each head.
 
-During calibration, `prepare_context` in [context.c.in](context.c.in)
-runs the **exact** first layer and normalizes its output. It estimates
-the mean vector for each current character, subtracts it, and repeats
-on the remaining error for the preceding character and then the one
-before that. A special index represents missing history.
+### Head 0 · Steeper distance penalty
 
-```text
-estimated query input at 8 = current[雨] + previous[秋] + older[，]
-estimated source input at 3 = current[吹] + previous[風] + older[春]
-```
+The query at 雨 selects a source such as 吹 by scoring both the state
+at 吹 and its predecessor 風. The head adds `position.0` and applies
+causal softmax. At the start marker only the current score contributes.
 
-`compile_context` projects these terms through each head's original
-matrices once. Expanding the dot product of two three-term sums gives
-nine lookups per key half. The runtime function `context_head` adds up
-the entries instead of projecting the live state at every position.
-The actual first-layer output still travels along the residual path.
+### Head 1 · Shallower distance penalty
 
-### Head 0 · Context with the steeper penalty
+The second head uses the same projected inputs with its own score maps,
+`position.1` and value map. Both heads can read the entire visible
+window. Each produces a weighted sum of 64-coordinate values. The C
+program adds the sums, projects back to 128 coordinates and restores
+the mean write outside the projection once.
 
-For the right half, head 0 compares the history ending at 雨 with the
-history ending at 吹. For the left half, it compares the same query
-history with the one ending at 風. This second history reaches back
-to the start marker. The head adds the 18 scores and the same
-`position.0` bias used by layer 0 head 0. A source at position zero
-has only the nine right-half contributions.
-
-### Head 1 · Context with the shallower penalty
-
-Head 1 makes the same history comparisons using its own projected
-tables and `position.1`. Both heads have access to the entire visible
-window. The three-character history limits how each position is
-represented, not how far back either head can look.
-
-For **both** heads, the vector returned by a source uses a different
-approximation from the score. At 吹 it is
-
-```text
-base[吹] + pair_correction[吹, 風] + older[春]
-```
-
-The pair correction estimates what remains after subtracting the
-current-character mean. For a pair observed n times, we multiply its
-mean correction by n/(n+3). An unseen pair contributes zero correction.
-The pair term takes the place of the standalone previous-character term.
-Each head weights its own projected vectors by its own softmax scores.
+Only decoder calibration still uses the older three-character lookup.
+This keeps the output correction comparable across experiments.
 
 ### Feed-forward network 1 · Prepare the readout
 
@@ -182,7 +156,7 @@ The second call to `feedforward` uses a different pair of learned
 matrices. At each position it computes
 
 ```text
-state  = layer_0_output + head_0 + head_1
+state  = layer_0_output + restored_joint_write
 hidden = ReLU(layers.1.first × RMSNorm(state))
 output = state + layers.1.second × hidden
 ```
@@ -226,7 +200,7 @@ characters with the original readout vectors and bias. In discrete mode,
 the last eight positions also vote for one of the 16 **uniform** groups,
 with weights from eight down to one. Delimiters, spaces and unknown
 characters abstain. The winning group selects a vector of 384 corrections
-estimated from the difference between exact and combined vocabulary
+estimated from the difference between exact and legacy lookup vocabulary
 scores. With no votes, the correction is zero.
 
 The program runs **one softmax** over the vocabulary scores and the
@@ -243,12 +217,12 @@ Run `just notebook` to inspect differences across the cached passages.
 |---|---|---|---|---:|
 | `exact` | Exact pair tables | Original projections | Original | 100.00% |
 | `corrected` | Groups and exceptions | Original projections | Original | 88.90% |
-| `combined` | Groups and exceptions | History tables | Original | 87.11% |
-| `discrete` | Groups and exceptions | History tables | Copy rules and decoder correction | 82.93% |
+| `intertwined` | Groups and exceptions | Signed rank 64 | Original | 88.09% |
+| `discrete` | Groups and exceptions | Signed rank 64 | Copy rules and decoder correction | 82.90% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use the same two-layer architecture. The final transition
-changes the pointer, decoder and feed-forward products. Use
+changes the pointer and decoder. Both modes use signed feed-forward routes. Use
 [`/ablate`](README.md#separate-pointer-and-decoder-changes) to vary
 each independently on your own prefix. See the [benchmark procedure](README.md#rebuild-the-comparison)
 for the sampling and disagreement measurements.
@@ -309,9 +283,8 @@ checkpoint prefix and suffix. For example, the first row's `.q` is
 | `layers.1.heads.1` | Context → query | Context → key | Context → value | Value → residual update |
 
 Here *character* means the normalized input embedding. *Context* means
-the normalized output of layer 0 in the original computation. To build
-the layer 1 lookup tables, we project estimates of the individual history
-terms described below. Each head uses its own coordinates for queries,
+the normalized output of layer 0 in the original computation. For reduced attention the
+projection acts before normalization. Each head uses its own coordinates for queries,
 keys and values. Its output matrix brings the result back into the
 common residual stream so the heads' contributions can be added.
 
@@ -323,7 +296,8 @@ length and stack positions as rows for these two equations.
 | `Q × split(K)ᵀ / √128` | *n* queries and *n* split keys, each of width 128 | *n* × *n* compatibility scores, one per query and source |
 | `A × projected_values` | *n* × *n* attention weights and *n* projected vectors of width 128 | One 128-number residual update per query |
 
-The simulator tabulates the first product in 64-coordinate halves.
+Layer 0 tabulates the first product in 64-coordinate halves. Layer 1
+uses the reduced forms in [the matrix derivation](INTERTWINER.md).
 It adds positional bias and applies causal softmax to get *A*. It
 still evaluates the second product during generation by accumulating
 weighted vectors. Since `.o` is linear, we can project the values
@@ -369,7 +343,7 @@ through the residual connection.
 | `readout × mean_error[g]` | A group's 128-coordinate state correction | 384 vocabulary corrections | Calibration, then lookup by recent group |
 
 Here `readout` stacks the 384 character vectors as rows. For group *g*,
-`mean_error[g]` is the sum of the exact minus combined normalized states
+`mean_error[g]` is the sum of the exact minus legacy lookup normalized states
 divided by the observation count plus eight. The simulator uses the
 same readout matrix to translate both a state and a correction into
 character scores.
@@ -453,9 +427,7 @@ one such scale per input group per row. A zero group contributes zero.
    between recognition and expression. The residual connection adds
    the result to the original state.
 
-This recovers the product with rounded weights. On the shared poem
-prefixes it preserves 99.50% of the dense discrete model's top choices.
-The three FFN0 groups came from earlier-match, pronoun and delimiter
+This recovers the product with rounded weights. The three FFN0 groups came from earlier-match, pronoun and delimiter
 probes. Control edits produced similar responses. The path numbers
 identify numerical partitions with no established semantic meaning.
 

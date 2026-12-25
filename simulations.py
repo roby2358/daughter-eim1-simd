@@ -17,10 +17,11 @@ def _():
     colors = {
         "exact": "#16847a",
         "corrected": "#4275d4",
-        "combined": "#a066c4",
+        "intertwined": "#a066c4",
         "discrete": "#d46129",
     }
-    return cache, colors, escape, go, median, mo
+    review = json.loads(Path(__file__).with_name("boundaries.json").read_text())
+    return cache, colors, escape, go, median, mo, review
 
 
 @app.cell
@@ -36,8 +37,8 @@ def _(mo):
     # Daughter · Where do the poems diverge?
     Compare the original PyTorch poetry model with four C programs.
     **Exact** reproduces the checkpoint. **Corrected** groups the first layer into
-    16 classes with exceptions. **Combined** also uses second-layer lookups.
-    **Discrete** adds copy rules, recent-context decoder corrections and 31-level signed feed-forward routes.
+    16 classes with exceptions. **Intertwined** uses rank-64 second-layer attention and signed routes in both feed-forward networks.
+    **Discrete** adds copy rules and recent-context decoder corrections.
     """),
             view,
         ]
@@ -156,7 +157,7 @@ def _(colors, errors, first, go, metric, size, width):
 
 @app.cell
 def _(colors, mo, size):
-    focus = mo.ui.dropdown(list(colors), value="discrete", label="Map")
+    focus = mo.ui.dropdown(list(colors), value="intertwined", label="Map")
     row = mo.ui.slider(
         1, size, value=1, show_value=True, full_width=True, label="Sequence"
     )
@@ -286,6 +287,53 @@ def _(mo):
     passages, 8142 shuffles the balanced set and 8143 supplies the paired sampling noise.
     These measurements describe agreement with Daughter, not poetic quality.
     """)
+    return
+
+
+@app.cell
+def _(mo):
+    corpus = mo.ui.radio(["poems", "balanced"], value="poems", inline=True, label="Review set")
+    selection = mo.ui.radio(["all", "miss", "both"], value="miss", inline=True, label="Positions")
+    strategy = mo.ui.radio(["intertwined", "discrete"], value="intertwined", inline=True, label="Starting mode")
+    mo.vstack([
+        mo.md("""
+        ### Which substitution changes the prediction?
+        This separate ex80 study holds the prefix fixed. **Miss** selects positions where a
+        last-two-character table disagrees with Daughter. **Both** also requires disagreement
+        when we remove the original second-layer attention. Each row restores one original
+        component at every position. The changes are independent comparisons to the starting mode.
+        """),
+        corpus, selection, strategy,
+    ])
+    return corpus, selection, strategy
+
+
+@app.cell
+def _(corpus, go, mo, review, selection, strategy):
+    _report = review[corpus.value]
+    _key = selection.value
+    _base = strategy.value
+    _rows = {k.partition("+")[2] or "Unchanged": v[_key]
+             for k, v in _report["scores"].items() if k.partition("+")[0] == _base}
+    _row = _rows["Unchanged"]
+    _g = _row["local"]
+    _fig = go.Figure(go.Bar(
+        x=list(_rows), y=[r["top"] for r in _rows.values()],
+        text=[f"{r['top']:.2%}" for r in _rows.values()], textposition="outside",
+        marker_color=["#47546f"] + ["#16847a"]*(len(_rows)-1),
+    ))
+    _fig.update_layout(yaxis=dict(range=[0,1.08],tickformat=".0%",title="Agreement with Daughter"),
+                       xaxis_title="Component restored",height=360,margin=dict(t=15))
+    mo.vstack([
+        mo.md(f"""**{_report['counts'][_key]:,} positions** · Original mode before restoration
+
+        Projected skill on the same input **{_g['skill']:.4f}** · Captured write energy **{_g['capture']:.2%}**
+        · Skill against Daughter's own write **{_row['original']['skill']:.4f}**.
+        The first score checks the reduced heads locally. The last includes upstream error.
+        """),
+        mo.ui.plotly(_fig),
+        mo.md("Review seeds 8900–8902. See INTERTWINER.md for the projection and the limits of these scores."),
+    ])
     return
 
 

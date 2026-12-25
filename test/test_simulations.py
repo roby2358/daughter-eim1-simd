@@ -15,7 +15,7 @@ class Simulations(unittest.TestCase):
             table = data[key]
             self.assertEqual(
                 set(table),
-                {"contexts", "Daughter", "exact", "corrected", "combined", "discrete"},
+                {"contexts", "Daughter", "exact", "corrected", "intertwined", "discrete"},
             )
             self.assertEqual(table["exact"], table["Daughter"])
             for col, values in table.items():
@@ -37,3 +37,15 @@ class Simulations(unittest.TestCase):
         vocab = json.loads(Path("build/config.json").read_text())["vocab"]
         text = "".join(vocab[i] for i in np.frombuffer(raw, dtype="<u2"))
         self.assertEqual(text, sampled["Daughter"][0])
+
+    def test_review(self):
+        review = json.loads(Path("boundaries.json").read_text())
+        for corpus in review.values():
+            for subset in corpus["counts"]:
+                for name, row in corpus["scores"].items():
+                    base = corpus["scores"][name.partition("+")[0]][subset]
+                    result = row[subset]
+                    self.assertGreater(result["local"]["capture"], 0)
+                    self.assertLessEqual(result["local"]["capture"], 1)
+                    if "+" in name:
+                        self.assertAlmostEqual(result["delta"][0], result["top"] - base["top"])
