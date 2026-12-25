@@ -1,0 +1,81 @@
+// ex81. These assignments partition the first residual write only.
+enum { FF_LIMIT = 15, FF_PATHS = 3 };
+static const unsigned char ff_path[D] = { /*@PATHS@*/ };
+static const double rms_ratio = /*@RATIO@*/;
+typedef struct {
+    signed char code[D][D];
+    double scale[D][FF_PATHS];
+    int partition;
+} Routes;
+static Routes routes[2][2];
+static Row last_activation[2];
+
+// Compile once from the pinned checkpoint. Each row has one scale per path.
+static void compile_routes(Routes *p, const double *matrix, int partition) {
+    p->partition = partition;
+    for (int i = 0; i < D; i++) {
+        const double *row = matrix + i * D;
+        for (int j = 0; j < D; j++) {
+            int g = partition ? ff_path[j] : 0;
+            p->scale[i][g] = fmax(p->scale[i][g], fabs(row[j]) / FF_LIMIT);
+        }
+        for (int j = 0; j < D; j++) {
+            double scale = p->scale[i][partition ? ff_path[j] : 0];
+            p->code[i][j] = scale ? (signed char)nearbyint(row[j] / scale) : 0;
+        }
+    }
+}
+
+static void route(Row out, const Routes *p, const Row in) {
+    for (int i = 0; i < D; i++) {
+        double bins[FF_PATHS][FF_LIMIT + 1] = {{0}};
+        for (int j = 0; j < D; j++) {
+            int c = p->code[i][j];
+            if (c)
+                bins[p->partition ? ff_path[j] : 0][abs(c)] += c > 0 ? in[j] : -in[j];
+        }
+        out[i] = 0;
+        for (int g = 0; g < (p->partition ? FF_PATHS : 1); g++) {
+            double suffix = 0, total = 0;
+            // A value in bin b contributes to b successive suffix sums.
+            for (int b = FF_LIMIT; b > 0; b--) {
+                suffix += bins[g][b];
+                total += suffix;
+            }
+            out[i] += p->scale[i][g] * total;
+        }
+    }
+}
+
+// ex83. Interventions run only in the exact diagnostic, at every position.
+enum Edit { INTACT, SILENCE, EXPRESSION, RECOGNITION, BOTH };
+static struct {
+    enum Edit edit;
+    int recipient, donor;
+    double recognition_scale, expression_scale;
+} swap_probe;
+
+static double column_norm(const double *w, int unit) {
+    double sum = 0;
+    for (int i = 0; i < D; i++) {
+        double x = w[i * D + unit];
+        sum += x * x;
+    }
+    return sqrt(sum);
+}
+
+static void edit_activation(Row act) {
+    int u = swap_probe.recipient, v = swap_probe.donor;
+    if (swap_probe.edit == SILENCE)
+        act[u] = 0;
+    if (swap_probe.edit == RECOGNITION || swap_probe.edit == BOTH)
+        act[u] = act[v] * swap_probe.recognition_scale;
+}
+
+static void edit_write(Row result, const Row act, const double *w) {
+    if (swap_probe.edit != EXPRESSION && swap_probe.edit != BOTH)
+        return;
+    int u = swap_probe.recipient, v = swap_probe.donor;
+    for (int i = 0; i < D; i++)
+        result[i] += act[u] * (w[i * D + v] * swap_probe.expression_scale - w[i * D + u]);
+}

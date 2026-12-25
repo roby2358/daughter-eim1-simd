@@ -3,7 +3,8 @@
 How does Daughter decide what to copy when it writes Chinese poetry?
 This project reconstructs the EIM1 Daughter transformer in C, then
 replaces learned attention calculations with character groups, short
-history tables and explicit copy rules. You can inspect each change
+history tables and explicit copy rules. Signed routes replace all four
+feed-forward matrix products during discrete generation. Inspect each change
 and see where its predictions diverge from the original.
 
 The most discrete version is a **hybrid neural-symbolic model**. We can
@@ -72,10 +73,13 @@ every differing character and outlines the first difference. See
 [How discrete mode works](DISCRETE.md) follows one prediction through all four attention heads, both feed-forward networks and the copy pointer.
 
 **The default is `discrete`.** It uses table lookups in all four attention
-heads, a rule-based copy pointer and a recent-group correction to the
-vocabulary scores. Run `just repl` and try these commands.
+heads, 31-level feed-forward routes, a rule-based copy pointer and a
+recent-group correction to the vocabulary scores. Run `just repl` and try these commands.
 
 ```text
+/ff 今夜我
+/unit 1 58 今夜我
+/swap 今夜我
 /groups uniform
 /groups
 /inspect 春風吹過山，秋雨
@@ -113,6 +117,31 @@ similar behavior and can mix several meanings.
   groups remain, including 我 and 愛. The largest groups combine many
   rare characters. Exact mode also displays this partition for reference.
 
+## Inspect recognition and expression
+
+Try `/unit 1 58 今夜我`. The last character is 我. Unit 58 activates in
+response to this prompt, while its closest output neighbor 123 stays
+silent at this position. The command accepts either layer (0 or 1) and
+any unit from 0 through 127. It reports the anchor, three aligned
+neighbors and three opposed neighbors. The cosine compares original
+output columns. Activation and write length are measured separately
+for exact and discrete inference.
+
+- `/ff PROMPT` shows activations for the five units studied in ex83.
+  The counts describe the signs of each unit's 128 outgoing routes.
+- `/swap PROMPT` tests units 58 and 123 in both directions on the exact
+  model. Silence removes the recipient's write. Expression borrows the
+  donor's output direction. Recognition borrows its input row. Both
+  applies the two changes together. The donor stays active.
+- `/ablate PROMPT` separates the effects of copy rules, vocabulary
+  corrections and feed-forward routing.
+
+All three diagnostics and `/unit` leave your generation mode intact.
+A swap affects every visible position for that test. TV measures the
+change in the final next-character distribution. For the underlying
+experiments see [Feed-forward routing](DISCRETE.md#signed-feed-forward-routes)
+and [Neuron families](DISCRETE.md#recognition-and-expression).
+
 ## Compare the programs
 
 Use `just poem "今夜的月" exact` for the checkpoint path. Run
@@ -125,10 +154,11 @@ The comparison runs before temperature and unknown-character filtering.
 | `exact` | All first-layer pairs tabulated exactly, original second layer and pointer |
 | `corrected` | First-layer means for 16 groups with 2,048 pair and 32 value exceptions, original second layer and pointer |
 | `combined` | Corrected first layer plus contextual second-layer lookups, original pointer |
-| `discrete` | Combined heads plus copy rules for character history, roles, alignment and recent context, with vocabulary corrections |
+| `discrete` | Combined heads, signed feed-forward routes, copy rules and vocabulary corrections |
 
-The program retains the original residuals, feed-forward layers,
-positional bias tables and joint vocabulary/copy softmax. It keeps
+All modes retain the residual additions, positional bias tables and
+joint vocabulary/copy softmax. The first three modes and calibration
+use dense feed-forward matrices. Discrete generation uses signed routes. The program keeps
 the exact tables for calibration and comparison. The 16-group choice
 prioritizes inspecting the rules. The [ex80 group sweep](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80#how-many-first-layer-groups)
 varied group count from 2 to 384 under seven exception budgets. Group
@@ -139,15 +169,17 @@ count alone understates the complexity. Each contextual head also has
 ## Separate pointer and decoder changes
 
 Enter `/ablate 夢裏我還有多` or run `./build/daughter --ablate "夢裏我還有多"`.
-The exact model supplies the reference. All four rows below use the same
-combined attention heads. Only the two output decisions vary.
+The exact model supplies the reference. All rows below use the combined attention heads.
+The first four use dense feed-forward matrices. The final row switches
+both networks to signed routing while keeping both output changes.
 
 | Configuration | Copy scores | Vocabulary correction | Top choice | TV from exact | Copy mass |
 |---|---|---|---:|---:|---:|
 | combined | Original | Off | 少 31.26% | 0.2563 | 0.44% |
 | pointer | Rules | Off | 少 31.16% | 0.2544 | 0.78% |
 | decoder | Original | On | 少 27.97% | 0.2106 | 0.49% |
-| discrete | Rules | On | 少 27.86% | 0.2092 | 0.87% |
+| both | Rules | On | 少 27.86% | 0.2092 | 0.87% |
+| discrete | Rules | On | 少 27.81% | 0.2068 | 0.87% |
 
 For this prefix the exact model favors 年 at 26.22%. Most of the
 reduction in total variation comes from the vocabulary correction.
@@ -227,7 +259,13 @@ with equal counts of every token across the batch (seed 8142).
 | `exact` | 100% | 0 | 100% |
 | `corrected` | 88.90% | 1,364 | 78.03% |
 | `combined` | 87.11% | 1,584 | 75.36% |
-| `discrete` | 82.92% | 2,099 | 75.23% |
+| `discrete` | 82.93% | 2,098 | 75.62% |
+
+On the same 12,288 poem positions the earlier discrete program with
+dense feed-forward layers matched 10,189 reference choices. Signed
+routing matched 10,190. Mean TV went from 0.12216 to 0.12224. This is
+effectively unchanged fidelity. The value of the change is the ability
+to inspect the signed operations.
 
 For sampled poems we start from the first 32 openings (start marker
 plus six characters). Each program writes 64 characters and reads back
@@ -241,7 +279,7 @@ The ordinary REPL uses its own random generator.
 | `exact` | 0 | None |
 | `corrected` | 1,224 | 6 |
 | `combined` | 1,112 | 5 |
-| `discrete` | 1,282 | 3 |
+| `discrete` | 1,270 | 3 |
 
 Positions start at one and exclude the opening. A single insertion can
 shift many later comparisons. The median excludes identical sequences.

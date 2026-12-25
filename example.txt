@@ -1,4 +1,8 @@
 /help
+/ff 今夜我
+/unit 1 58 今夜我
+/swap 今夜我
+/ablate 夢裏我還有多
 /inspect 春風吹過山，秋雨
 /inspect 春風吹過山，秋雨落在
 /compare 夢裏我還有多

@@ -39,7 +39,7 @@ static const char *random_prompt(void) {
     return prompts[rand() % (sizeof prompts / sizeof prompts[0])];
 }
 
-enum Action { GENERATE, COMPARE, INSPECT, ABLATE };
+enum Action { GENERATE, COMPARE, INSPECT, ABLATE, FF, SWAP };
 
 static void run_prompt(const char *prompt, enum Action action) {
     if (*prompt == '~')
@@ -50,7 +50,8 @@ static void run_prompt(const char *prompt, enum Action action) {
     text[0] = '~';
     strcpy(text + 1, prompt);
     static void (*const report[])(const char *, FILE *) = {
-        [COMPARE] = daughter_compare, [INSPECT] = daughter_inspect, [ABLATE] = daughter_ablate
+        [COMPARE] = daughter_compare, [INSPECT] = daughter_inspect, [ABLATE] = daughter_ablate,
+        [FF] = daughter_ff, [SWAP] = daughter_swap
     };
     if (action == GENERATE) {
         fputs(prompt, stdout);
@@ -60,6 +61,23 @@ static void run_prompt(const char *prompt, enum Action action) {
         report[action](text, stdout);
     }
     free(text);
+}
+
+static void run_unit(char *args) {
+    char *tail;
+    long layer = strtol(args, &tail, 10);
+    if (tail == args || *tail != ' ' || layer < 0 || layer > 1)
+        goto invalid;
+    args = tail + 1;
+    long unit = strtol(args, &tail, 10);
+    if (tail == args || *tail != ' ' || !tail[1] || unit < 0 || unit >= 128)
+        goto invalid;
+    // Reuse the separator for the initial marker.
+    *tail = '~';
+    daughter_unit(tail[1] == '~' ? tail + 1 : tail, stdout, (int)layer, (int)unit);
+    return;
+invalid:
+    puts("+ Usage /unit LAYER UNIT PROMPT (layers 0–1, units 0–127)");
 }
 
 static int usage(void) {
@@ -149,6 +167,9 @@ int main(int argc, char **argv) {
             break;
         if (!strcmp(line, "/help")) {
             puts("+ /mode exact|corrected|combined|discrete   Select attention mode");
+            puts("+ /ff PROMPT   Compare exact and discrete feed-forward activations");
+            puts("+ /unit LAYER UNIT PROMPT   Inspect a neuron and its output neighbors");
+            puts("+ /swap PROMPT   Exchange recognition and expression for L1 units 58 and 123");
             puts("+ /inspect PROMPT   Show discrete clause and theme rules");
             puts("+ /ablate PROMPT   Isolate pointer and decoder changes");
             puts("+ /compare PROMPT   Compare next-character choices");
@@ -165,6 +186,18 @@ int main(int argc, char **argv) {
                 printf("+ Mode %s\n", line + 6);
             else
                 puts("+ Type /help for available modes.");
+            continue;
+        }
+        if (!strncmp(line, "/ff ", 4)) {
+            run_prompt(line + 4, FF);
+            continue;
+        }
+        if (!strncmp(line, "/unit ", 6)) {
+            run_unit(line + 6);
+            continue;
+        }
+        if (!strncmp(line, "/swap ", 6)) {
+            run_prompt(line + 6, SWAP);
             continue;
         }
         if (!strncmp(line, "/inspect ", 9)) {

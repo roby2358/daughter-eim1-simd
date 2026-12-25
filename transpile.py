@@ -190,7 +190,15 @@ def main():
     config = json.loads(fetch("config.json"))
     calls = lower(fetch("daughter.py"), config["config"])
     checkpoint = fetch("model.safetensors")
+    ff = json.loads(Path("feedforward.json").read_text())
+    paths = ff["paths"]
+    if len(paths) != 128 or set(paths) != {0, 1, 2}:
+        raise ValueError("Expected 128 FFN0 path assignments in three groups")
+    kernels = Path("feedforward.c.in").read_text()
+    kernels = kernels.replace("/*@PATHS@*/", ", ".join(map(str, paths)))
+    kernels = kernels.replace("/*@RATIO@*/", ff["rms_58_over_123"].hex())
     template = Path("kernels.c.in").read_text().replace("/*@RULES@*/", rules())
+    template = template.replace("/*@FEEDFORWARD@*/", kernels)
     template = template.replace("/*@CONTEXT@*/", Path("context.c.in").read_text())
     template = template.replace("/*@POINTER@*/", Path("pointer.c.in").read_text())
     rows = [

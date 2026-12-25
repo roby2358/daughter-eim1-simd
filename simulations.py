@@ -37,7 +37,7 @@ def _(mo):
     Compare the original PyTorch poetry model with four C programs.
     **Exact** reproduces the checkpoint. **Corrected** groups the first layer into
     16 classes with exceptions. **Combined** also uses second-layer lookups.
-    **Discrete** adds the copy rules and recent-context decoder.
+    **Discrete** adds copy rules, recent-context decoder corrections and 31-level signed feed-forward routes.
     """),
             view,
         ]

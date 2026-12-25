@@ -23,15 +23,15 @@ class Generation(unittest.TestCase):
             input="/compare 夢裏我還有多\n/ablate 夢裏我還有多\n/quit\n", text=True
         )
         rows = [line.removeprefix("> ") for line in result.splitlines() if " TV " in line]
-        self.assertEqual(len(rows), 9)
+        self.assertEqual(len(rows), 10)
         self.assertEqual([line.split()[1] for line in rows[4:]],
-                         ["exact", "combined", "pointer", "decoder", "discrete"])
-        for i, j in [(0, 4), (2, 5), (3, 8)]:
+                         ["exact", "combined", "pointer", "decoder", "both", "discrete"])
+        for i, j in [(0, 4), (2, 5), (3, 9)]:
             self.assertEqual(rows[i], rows[j].split("   copy")[0])
         for line in rows[4:]:
             fields = line.split()
             self.assertAlmostEqual(float(fields[-3][:-1]) + float(fields[-1][:-1]), 100, places=2)
-        self.assertEqual(len({line.split(" TV ")[1].split()[0] for line in rows[5:]}), 4)
+        self.assertEqual(len({line.split(" TV ")[1].split()[0] for line in rows[5:9]}), 4)
 
     def test_options(self):
         cmd = ["build/daughter", "--seed", "0", "--mode", "exact",

@@ -6,10 +6,10 @@ when the model chooses the next character.
 
 In `discrete` mode, the four attention heads look up scores and vectors.
 The pointer adds up rules about the text. **Both feed-forward networks
-still multiply by the original learned matrices.** The simulator also
-keeps floating-point normalization, softmax, weighted sums and the
-vocabulary projection. The word *discrete* describes how we choose the
-table entries and rules.
+use signed integer routes during generation.** Original matrices remain
+available for calibration and for the three other modes. Activations,
+scales, normalization, softmax, weighted sums and vocabulary projection
+still use floating-point arithmetic.
 
 [Matrix map](#what-each-matrix-maps-from-and-to) · [Layer 0](#layer-0--two-heads-reading-characters) · [Layer 1](#layer-1--two-heads-reading-short-histories)
 
@@ -122,8 +122,8 @@ output = state + layers.0.second × hidden
 RMSNorm divides the vector by the square root of its mean squared
 coordinate plus 0.000001. ReLU sets negative coordinates to zero.
 The two additions preserve the information already present in the state.
-Both 128 × 128 matrices come from the checkpoint. The C implementation
-uses four double-precision lanes at a time for the dot products.
+Both 128 × 128 matrices come from the checkpoint. In discrete mode the
+products in this formula use the rounded coefficients described below.
 
 ## Layer 1 · Two heads reading short histories
 
@@ -188,8 +188,8 @@ output = state + layers.1.second × hidden
 ```
 
 This network receives the actual residual state and the two approximate
-head updates. Keeping the original network preserves its computation.
-Its output can still differ from Daughter's because its inputs changed.
+head updates. The second layer uses signed routes too. Its inputs and
+the coefficients of both products can differ from the checkpoint.
 
 ## The pointer · Vote for a visible character
 
@@ -244,11 +244,11 @@ Run `just notebook` to inspect differences across the cached passages.
 | `exact` | Exact pair tables | Original projections | Original | 100.00% |
 | `corrected` | Groups and exceptions | Original projections | Original | 88.90% |
 | `combined` | Groups and exceptions | History tables | Original | 87.11% |
-| `discrete` | Groups and exceptions | History tables | Copy rules and decoder correction | 82.92% |
+| `discrete` | Groups and exceptions | History tables | Copy rules and decoder correction | 82.93% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
-four modes use both original feed-forward networks. The last comparison
-changes the pointer and decoder together. Use
+four modes use the same two-layer architecture. The final transition
+changes the pointer, decoder and feed-forward products. Use
 [`/ablate`](README.md#separate-pointer-and-decoder-changes) to vary
 each independently on your own prefix. See the [benchmark procedure](README.md#rebuild-the-comparison)
 for the sampling and disagreement measurements.
@@ -345,7 +345,8 @@ whether it passes along a topic, a grammatical cue or something else.
 | `layers.1.second` | 128 nonnegative layer 1 activations | An update to the state used for final readout |
 
 A single feature gives us a concrete way to read these matrices.
-Take row 17 of `layers.0.first` and dot it with the normalized state.
+In the dense version, take row 17 of `layers.0.first` and dot it with
+the normalized state. Discrete mode uses the corresponding signed sum.
 If the answer is negative, ReLU sets it to zero. If the answer is
 +0.6, feature 17 adds **0.6 times column 17 of `layers.0.second`** to
 the residual stream. All 128 features contribute this way. The example
@@ -431,3 +432,68 @@ result illustrates why that distinction matters. The same two units
 also respond to the pronoun group, and character identity accounts for
 nearly all of their observed repetition correlation. Other units or
 combinations of units could still encode repetition.
+
+## Signed feed-forward routes
+
+[Ex81](https://github.com/roby2358/agi2/tree/main/poyaysis/ex81) asked
+whether we could split each dense product into simpler functions.
+At startup [feedforward.c.in](feedforward.c.in) compiles each of the four
+128 × 128 matrices into codes from −15 to +15. Each row gets a scale equal
+to its largest absolute weight divided by 15. The FFN0 output matrix gets
+one such scale per input group per row. A zero group contributes zero.
+
+1. Select the path for input j. FFN0's output uses the three groups in
+   [feedforward.json](feedforward.json). The other matrices use one path.
+2. Read the route code for the output row and j. Skip zero, add the
+   input for a positive code and subtract it for a negative code. The
+   absolute code selects a bin.
+3. Sum the bins from 15 down to 1, adding the running sum into a total
+   at each step. A value in bin 3 contributes three times.
+4. Multiply each total by its scale and sum the paths. ReLU still acts
+   between recognition and expression. The residual connection adds
+   the result to the original state.
+
+This recovers the product with rounded weights. On the shared poem
+prefixes it preserves 99.50% of the dense discrete model's top choices.
+The three FFN0 groups came from earlier-match, pronoun and delimiter
+probes. Control edits produced similar responses. The path numbers
+identify numerical partitions with no established semantic meaning.
+
+[Ex82](https://github.com/roby2358/agi2/tree/main/poyaysis/ex82) found
+that 256 patterns of four routes could reconstruct 96.02% of the
+seven-level experiment's codes. Shuffling within rows gave the same
+result. We kept individual routes. There are still 65,536 signed codes
+and 768 active scales, plus the original weights for the other modes.
+The 31-level choice favors fidelity. The experiment did not establish
+a speed or memory advantage.
+
+## Recognition and expression
+
+For a unit with input row w and output column v, its contribution to
+the residual is ReLU(w · x) times v. The first term measures activation.
+The length of the whole contribution is the activation times the norm
+of v. Try `/unit 1 58 今夜我` to compare these measurements at the final
+character. The neighbors use the original output-column cosine in every
+mode. The discrete write length uses the reconstructed coefficients.
+Both the incoming state and the routes can change an activation.
+
+[Ex83](https://github.com/roby2358/agi2/tree/main/poyaysis/ex83)
+found that FFN1 units 58 and 123 have output cosine +0.394 and input
+cosine −0.161. Unit 58 responds positively to the pronoun group and
+123 negatively. In `/swap PROMPT` we use exact inference and intervene
+at every position. Expression preserves the recipient's output norm.
+Recognition rescales the donor row by the ratio of the two original
+activation RMS values. We estimated the ratio on 64 sequences. The
+recipient borrows a component while the donor continues to operate.
+No change persists after this command.
+
+| Recipient | Silence | Expression | Recognition | Both |
+|---|---:|---:|---:|---:|
+| 58 receives from 123 | .00528 | .00383 | .00863 | .00770 |
+| 123 receives from 58 | .00198 | .00201 | .00435 | .00514 |
+
+These are ex83's mean TV distances from intact Daughter on eligible
+positions in 128 additional generated sequences. On a single prompt
+the ordering can change. The asymmetry is why generation keeps both
+units independent. Run `just cc-export-ff` in agi2/poyaysis/ex80 to
+regenerate the path assignments and RMS ratio in build/feedforward.json.
