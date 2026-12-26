@@ -12,9 +12,16 @@ typedef struct {
 static Exact tables[2];
 static Means means[2];
 /*@GROUPS@*/
-enum Mode { EXACT, CORRECTED, INTERTWINED, DISCRETE, MODE_COUNT, LEGACY, LEGACY_ROUTED };
+enum Mode { EXACT, CORRECTED, INTERTWINED, DISCRETE, MODE_COUNT };
+// Internal selectors for decoder calibration and the ex80 research bridge.
+enum { LEGACY = MODE_COUNT, LEGACY_ROUTED };
 static int mode = INTERTWINED;
 static const char *const modes[] = {"exact", "corrected", "intertwined", "discrete"};
+_Static_assert(sizeof modes / sizeof *modes == MODE_COUNT, "Expected one name per public mode");
+
+static int uses_calibration_lookup(void) {
+    return mode == LEGACY || mode == LEGACY_ROUTED;
+}
 
 static int rule(int q, int k) {
     return (labels[0][q] * GROUPS + labels[0][k]) * 2 + (q == k);
@@ -81,8 +88,8 @@ static void table_head(int n, int begin, int index, const double *pos) {
     const Exact *e = &tables[index];
     const Means *m = &means[index];
     // Only decoder calibration uses fixed exception masks.
-    const int legacy = mode == LEGACY || mode == LEGACY_ROUTED;
-    const int factored = mode != EXACT && !legacy;
+    const int calibrating = uses_calibration_lookup();
+    const int factored = mode != EXACT && !calibrating;
     for (int t = begin; t < n; t++) {
         int q = ids[t];
         // The current half at j is followed by its preceding half at j+1.
@@ -92,12 +99,12 @@ static void table_head(int n, int begin, int index, const double *pos) {
         double a[T];
         for (int j = 0; j <= t; j++) {
             int c = ids[j], r = rule(q, c);
-            int literal = mode == EXACT || (legacy ? pair_exception[0][q * V + c]
+            int literal = mode == EXACT || (calibrating ? pair_exception[0][q * V + c]
                                                     : 2*(t-j) < key_slots);
             a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t * T + j];
             if (j) {
                 int prev = ids[j - 1];
-                int direct = mode == EXACT || (legacy ? pair_exception[0][q * V + prev]
+                int direct = mode == EXACT || (calibrating ? pair_exception[0][q * V + prev]
                                                        : 2*(t-j)+1 < key_slots);
                 a[j] += direct ? e->left[q][prev] : m->left[rule(q, prev)];
             }
@@ -107,12 +114,12 @@ static void table_head(int n, int begin, int index, const double *pos) {
         double mix[VALUE_RANK] = {0};
         for (int j = 0; j <= t; j++) {
             int c = ids[j];
-            int literal = mode == EXACT || (legacy ? legacy_value_exception[0][c]
+            int literal = mode == EXACT || (calibrating ? calibration_value_exception[0][c]
                                                     : t-j < value_slots);
             const double *row = literal ? e->values[c] : m->values[labels[0][c]];
             for (int i = 0; i < D; i++)
                 add[t][i] += a[j] * row[i];
-            if (!literal)
+            if (factored && !literal)
                 for (int k = 0; k < VALUE_RANK; k++)
                     mix[k] += a[j] * m->code[c][k];
         }

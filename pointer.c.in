@@ -1,5 +1,4 @@
 // Fit the ordered residual rules once, on first use of discrete mode.
-// Earlier stages remain selectable so each addition can be measured.
 enum { PAIR_START = 10, CELLS = (V + 1) * (V + 1),
        ROLE_PAIR = 20, ALIGNMENT, ANCHOR, THEME_PAIR, RECENT, FIELDS };
 enum Role { BOUNDARY, OPENING, SECOND, THIRD, INTERIOR, ROLE_COUNT };

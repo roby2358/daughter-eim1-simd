@@ -1,5 +1,7 @@
 # Daughter EIM1 SIMD
 
+[The copyist](POEM.md) · An original poem for the simulator
+
 Run the EIM1 Daughter poetry model in C and inspect how it chooses
 the next Chinese character. One executable provides four modes.
 
@@ -187,6 +189,17 @@ each head uses eight coordinates per character to recover differences
 within a group. See [the calculation](DISCRETE.md#what-a-character-adds-to-its-group)
 for the maps and instructions for refitting the bases.
 
+## Inspect individual pointer directions
+
+Run `/axes 你唱我也` in the REPL. The report uses intertwined mode
+and leaves your current generation mode unchanged. The first line
+shows the winning source index (zero-based, including the start
+marker), total probability of copying and winning character.
+Each row removes one of the 24 paired directions. “Shares only”
+uses the resulting source proportions with the original total copy
+probability. “Mass only” changes only that total. Final choices exclude
+the unknown token. See [the measurements](INTERTWINER.md#copy-strength).
+
 ## Separate pointer and decoder changes
 
 Enter `/ablate 夢裏我還有多` or run `./build/daughter --ablate "夢裏我還有多"`.
@@ -212,8 +225,9 @@ changing vocabulary scores alone can move the copy mass too.
 
 [calibration.txt](calibration.txt) contains 768 sequences of 64 tokens
 sampled from the pinned model at temperature 0.85 in batches of 96
-using seeds 8000 through 8007. [The projection](INTERTWINER.md) was
-fit on the first 192. The build embeds the projection and IDs in C.
+using seeds 8000 through 8007. The [second-layer projection](INTERTWINER.md)
+uses the first 192 sequences. The [paired pointer](fit_pointer.py) uses
+all 768. The build embeds both sets of maps and the calibration IDs in C.
 
 On first use of the output rules, the program fits 25 copy tables and
 a vocabulary correction on these sequences. [context.c.in](context.c.in)
@@ -279,8 +293,9 @@ with equal counts of every token across the batch (seed 8142).
 
 Corrected has the best poem agreement among approximations. Intertwined
 is the default so you can study the projection and signed routes while
-using the [paired rank-24 pointer](INTERTWINER.md#paired-pointer). The [component study](INTERTWINER.md#what-survived)
-uses separate review sequences and isolates the cost of each substitution.
+using the [paired rank-24 pointer](INTERTWINER.md#paired-pointer). The [projection study](INTERTWINER.md#what-the-projection-retains)
+measures how much of the second-layer attention write survives on a
+separate set of prefixes.
 
 For sampled poems we start from the first 32 openings (start marker
 plus six characters). Each program writes 64 characters and reads back

@@ -150,17 +150,17 @@ static const Row copy_maps[3][COPY_RANK] = {
 /*@COPY_MAPS@*/
 };
 
+static double paired_keys[T][COPY_RANK];
 static void paired_scores(double *out, int t, const double *pos) {
-    static double keys[T][COPY_RANK];
     double query[COPY_RANK];
     for (int i = 0; i < COPY_RANK; i++) {
         query[i] = dot(h[t], copy_maps[0][i]);
-        keys[t][i] = dot(h[t], copy_maps[2][i]);
+        paired_keys[t][i] = dot(h[t], copy_maps[2][i]);
         if (t)
-            keys[t][i] += dot(h[t - 1], copy_maps[1][i]);
+            paired_keys[t][i] += dot(h[t - 1], copy_maps[1][i]);
     }
     for (int j = 0; j <= t; j++)
-        out[j] = dot_n(query, keys[j], COPY_RANK) / sqrt(D) + pos[t * T + j];
+        out[j] = dot_n(query, paired_keys[j], COPY_RANK) / sqrt(D) + pos[t * T + j];
 }
 
 static void predict(int n, int begin, int flags, const double *bias, const double *q, const double *key,
@@ -199,7 +199,7 @@ static void first_layer(int n, int begin) {
 /*@REDUCED@*/
 
 static void layers(int n, int begin) {
-    int contextual = mode == LEGACY || mode == LEGACY_ROUTED;
+    int contextual = uses_calibration_lookup();
     if (contextual)
         prepare_context();
     first_layer(n, begin);
@@ -344,6 +344,8 @@ void daughter_compare(const char *prompt, FILE *out) {
     mode = save;
 }
 
+/*@AXES@*/
+
 void daughter_ablate(const char *prompt, FILE *out) {
     static const char *const names[] = {"intertwined", "pointer", "decoder", "discrete"};
     int save = mode, n = encode(prompt, 0);
@@ -353,7 +355,6 @@ void daughter_ablate(const char *prompt, FILE *out) {
     mode = EXACT;
     forward(n, 0);
     report(out, "exact", n - 1, ref, 1);
-    mode = INTERTWINED;
     for (int flags = 0; flags <= BOTH_RULES; flags++) {
         mode = flags == BOTH_RULES ? DISCRETE : INTERTWINED;
         forward_range(n, 0, flags);
@@ -362,7 +363,6 @@ void daughter_ablate(const char *prompt, FILE *out) {
     mode = save;
 }
 
-// Show the actual residual contributions without changing the generation mode.
 void daughter_inspect(const char *prompt, FILE *out) {
     int saved = mode, n = encode(prompt, 0);
     if (!n)

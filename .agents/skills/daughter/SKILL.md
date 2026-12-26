@@ -1,6 +1,6 @@
 ---
 name: daughter
-description: Reproduce Daughter feed-forward interventions and first-layer value bases.
+description: Reproduce Daughter attention maps, feed-forward interventions and pointer diagnostics.
 ---
 
 Use `just cc-features` from the repository root with PyTorch and safetensors installed.
@@ -9,4 +9,8 @@ groups. It prints neuron selections and held-out effects without changing the ch
 
 Use `just cc-values` with PyTorch and safetensors installed to refit value_basis.json.
 The recipe fetches and verifies the pinned model. Run `just build` afterwards to embed the bases.
+
+Use `just cc-projection` to refit the second-layer projection.
 Use `just cc-pointer` to refit the paired copy maps, then `just build` to embed them.
+
+Use `just cc-axes` to replay single-direction deletions on the second shared sample and refresh axes.json.

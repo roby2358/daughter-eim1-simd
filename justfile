@@ -21,10 +21,10 @@ poem prompt="" mode="intertwined": build
     ./build/daughter --mode "$2" "$1"
 
 test: build
-    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest discover -s test -p '*.py'
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest discover -s test
 
 clean:
-    rm -rf -- build __pycache__ test/__pycache__
+    rm -rf -- build .ruff_cache __pycache__ test/__pycache__
 
 compare prompt="夢裏我還有多": build
     ./build/daughter --compare "$1"
@@ -46,3 +46,6 @@ cc-values:
 
 cc-pointer:
     PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" python3 fit_pointer.py
+
+cc-axes: build
+    python3 audit_axes.py

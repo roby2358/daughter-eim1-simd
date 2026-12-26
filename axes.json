@@ -1,0 +1,248 @@
+{
+  "n": 6048,
+  "boundaries": 1105,
+  "openers": 918,
+  "marks": 0,
+  "axes": [
+    {
+      "axis": 1,
+      "positions": 1885,
+      "characters": 449,
+      "shares": 364,
+      "mass": 266,
+      "mean_pp": 6.584115822660126,
+      "openers": 882,
+      "marks": 26
+    },
+    {
+      "axis": 2,
+      "positions": 980,
+      "characters": 613,
+      "shares": 226,
+      "mass": 555,
+      "mean_pp": 8.293698856650478,
+      "openers": 799,
+      "marks": 0
+    },
+    {
+      "axis": 3,
+      "positions": 1107,
+      "characters": 343,
+      "shares": 287,
+      "mass": 275,
+      "mean_pp": 3.897232438132864,
+      "openers": 918,
+      "marks": 0
+    },
+    {
+      "axis": 4,
+      "positions": 878,
+      "characters": 277,
+      "shares": 164,
+      "mass": 209,
+      "mean_pp": 3.1935815452667464,
+      "openers": 972,
+      "marks": 0
+    },
+    {
+      "axis": 5,
+      "positions": 844,
+      "characters": 288,
+      "shares": 173,
+      "mass": 174,
+      "mean_pp": 2.6508260876503598,
+      "openers": 848,
+      "marks": 0
+    },
+    {
+      "axis": 6,
+      "positions": 750,
+      "characters": 192,
+      "shares": 119,
+      "mass": 114,
+      "mean_pp": 2.157676539089993,
+      "openers": 885,
+      "marks": 0
+    },
+    {
+      "axis": 7,
+      "positions": 569,
+      "characters": 176,
+      "shares": 119,
+      "mass": 97,
+      "mean_pp": 1.5702083072966544,
+      "openers": 915,
+      "marks": 0
+    },
+    {
+      "axis": 8,
+      "positions": 632,
+      "characters": 203,
+      "shares": 117,
+      "mass": 105,
+      "mean_pp": 1.5265668865128776,
+      "openers": 899,
+      "marks": 0
+    },
+    {
+      "axis": 9,
+      "positions": 475,
+      "characters": 119,
+      "shares": 71,
+      "mass": 69,
+      "mean_pp": 1.5244836681667422,
+      "openers": 914,
+      "marks": 0
+    },
+    {
+      "axis": 10,
+      "positions": 407,
+      "characters": 95,
+      "shares": 50,
+      "mass": 65,
+      "mean_pp": 1.1213058182907065,
+      "openers": 911,
+      "marks": 0
+    },
+    {
+      "axis": 11,
+      "positions": 358,
+      "characters": 108,
+      "shares": 64,
+      "mass": 61,
+      "mean_pp": 0.8804153326018092,
+      "openers": 917,
+      "marks": 0
+    },
+    {
+      "axis": 12,
+      "positions": 332,
+      "characters": 117,
+      "shares": 59,
+      "mass": 68,
+      "mean_pp": 1.182526891324107,
+      "openers": 915,
+      "marks": 0
+    },
+    {
+      "axis": 13,
+      "positions": 265,
+      "characters": 63,
+      "shares": 37,
+      "mass": 35,
+      "mean_pp": 0.6529517472797478,
+      "openers": 921,
+      "marks": 0
+    },
+    {
+      "axis": 14,
+      "positions": 255,
+      "characters": 92,
+      "shares": 49,
+      "mass": 48,
+      "mean_pp": 0.8586200867204645,
+      "openers": 912,
+      "marks": 0
+    },
+    {
+      "axis": 15,
+      "positions": 236,
+      "characters": 62,
+      "shares": 36,
+      "mass": 34,
+      "mean_pp": 0.5250700652960497,
+      "openers": 917,
+      "marks": 0
+    },
+    {
+      "axis": 16,
+      "positions": 172,
+      "characters": 59,
+      "shares": 39,
+      "mass": 33,
+      "mean_pp": 0.40461699350562724,
+      "openers": 916,
+      "marks": 0
+    },
+    {
+      "axis": 17,
+      "positions": 174,
+      "characters": 41,
+      "shares": 26,
+      "mass": 23,
+      "mean_pp": 0.280812695152739,
+      "openers": 918,
+      "marks": 0
+    },
+    {
+      "axis": 18,
+      "positions": 135,
+      "characters": 32,
+      "shares": 17,
+      "mass": 17,
+      "mean_pp": 0.31085199457178436,
+      "openers": 917,
+      "marks": 0
+    },
+    {
+      "axis": 19,
+      "positions": 145,
+      "characters": 28,
+      "shares": 20,
+      "mass": 14,
+      "mean_pp": 0.3068010644147815,
+      "openers": 918,
+      "marks": 0
+    },
+    {
+      "axis": 20,
+      "positions": 119,
+      "characters": 26,
+      "shares": 15,
+      "mass": 10,
+      "mean_pp": 0.24491671678491034,
+      "openers": 918,
+      "marks": 0
+    },
+    {
+      "axis": 21,
+      "positions": 96,
+      "characters": 24,
+      "shares": 12,
+      "mass": 16,
+      "mean_pp": 0.2095691587546474,
+      "openers": 917,
+      "marks": 0
+    },
+    {
+      "axis": 22,
+      "positions": 74,
+      "characters": 27,
+      "shares": 21,
+      "mass": 14,
+      "mean_pp": 0.1316064376637822,
+      "openers": 917,
+      "marks": 0
+    },
+    {
+      "axis": 23,
+      "positions": 69,
+      "characters": 9,
+      "shares": 6,
+      "mass": 6,
+      "mean_pp": 0.08007297306689666,
+      "openers": 917,
+      "marks": 0
+    },
+    {
+      "axis": 24,
+      "positions": 63,
+      "characters": 12,
+      "shares": 8,
+      "mass": 7,
+      "mean_pp": 0.10762187110012311,
+      "openers": 917,
+      "marks": 0
+    }
+  ]
+}

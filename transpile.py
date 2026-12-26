@@ -169,7 +169,7 @@ def rules():
     for name, field, size, limit in [
         ("labels", "labels", "V", 16),
         ("pair_exception", "pairs", "V * V", 384**2),
-        ("legacy_value_exception", "characters", "V", 384),
+        ("calibration_value_exception", "characters", "V", 384),
     ]:
         count = 2 if field == "labels" else 1
         lines.append(f"static const unsigned char {name}[{count}][{size}] = {{")
@@ -219,6 +219,7 @@ def main():
     template = template.replace("/*@CONTEXT@*/", Path("context.c.in").read_text())
     template = template.replace("/*@POINTER@*/", Path("pointer.c.in").read_text())
     template = template.replace("/*@PROCEDURE@*/", Path("procedure.c.in").read_text())
+    template = template.replace("/*@AXES@*/", Path("axes.c.in").read_text())
     projection = json.loads(Path("projection.json").read_text())
     basis = projection["basis"] + [projection["offset"]]
     if len(basis) != 65 or any(len(row) != 128 for row in basis + [projection["restore"]]):

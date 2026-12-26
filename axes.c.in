@@ -1,0 +1,80 @@
+// Freeze intertwined states. Delete one query-key product at a time.
+typedef struct {
+    int source;
+    double mass, shares[V];
+} CopyVote;
+
+static CopyVote vote_at(const double *logits, const double *scores, int t) {
+    CopyVote vote = {0};
+    double joint[V + T];
+    memcpy(joint, logits, V * sizeof(double));
+    memcpy(joint + V, scores, (t + 1) * sizeof(double));
+    softmax(joint, V + t + 1);
+    for (int j = 0; j <= t; j++) {
+        if (scores[j] > scores[vote.source])
+            vote.source = j;
+        vote.mass += joint[V + j];
+        vote.shares[ids[j]] += joint[V + j];
+    }
+    if (vote.mass > 0)
+        for (int c = 0; c < V; c++)
+            vote.shares[c] /= vote.mass;
+    return vote;
+}
+
+static int mixed_choice(const double *decoder, const CopyVote *vote, double mass) {
+    int best = 0;
+    double high = -1;
+    for (int c = 0; c < V; c++) {
+        double p = decoder[c] * (1 - mass) + vote->shares[c] * mass;
+        if (c != 1 && p > high) {
+            best = c;
+            high = p;
+        }
+    }
+    return best;
+}
+
+static void axis_report(int t, FILE *out, int batch) {
+    double decoder[V], logits[V], scores[T], query[COPY_RANK];
+    for (int c = 0; c < V; c++)
+        decoder[c] = logits[c] = dot(h[t], readout[c]) + w_bias[t * V + c];
+    softmax(decoder, V);
+    for (int i = 0; i < COPY_RANK; i++)
+        query[i] = dot(h[t], copy_maps[0][i]);
+    for (int j = 0; j <= t; j++)
+        scores[j] = dot_n(query, paired_keys[j], COPY_RANK) / sqrt(D) + w_position_2[t * T + j];
+    CopyVote ref = vote_at(logits, scores, t);
+    int best = mixed_choice(decoder, &ref, ref.mass);
+    if (!batch) {
+        fprintf(out, "+ Intertwined | source %d %s | copy %.3f%% | final %s\n",
+                ref.source, display(ids[ref.source]), ref.mass * 100, display(best));
+        fputs("+ Removed   Source   Copy      Final   Shares only   Mass only\n", out);
+    }
+    for (int i = 0; i < COPY_RANK; i++) {
+        double reduced[T];
+        for (int j = 0; j <= t; j++)
+            reduced[j] = scores[j] - query[i] * paired_keys[j][i] / sqrt(D);
+        CopyVote cut = vote_at(logits, reduced, t);
+        int final = mixed_choice(decoder, &cut, cut.mass);
+        int shares = mixed_choice(decoder, &cut, ref.mass);
+        int mass = mixed_choice(decoder, &ref, cut.mass);
+        if (batch)
+            fprintf(out, "%d %d %d %d %d %d %d %d %.12g\n", t, i+1, ref.source,
+                    cut.source, best, final, shares, mass, ref.mass - cut.mass);
+        else
+            fprintf(out, "+ %5d     %4d    %6.3f%%   %-8s %-12s %s\n",
+                    i+1, cut.source, cut.mass * 100, display(final), display(shares), display(mass));
+    }
+}
+
+void daughter_axes(const char *prompt, FILE *out, int batch) {
+    int save = mode, n = encode(prompt, 0);
+    if (!n)
+        return;
+    mode = INTERTWINED;
+    forward(n, 0);
+    for (int t = batch ? 1 : n - 1; t < n; t++)
+        axis_report(t, out, batch);
+    mode = save;
+}

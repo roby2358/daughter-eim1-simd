@@ -144,7 +144,7 @@ query as well as the source. We have not established an intertwining
 identity for this conditional operation. The second-layer rank-64
 projection and its reduced attention operators remain fixed.
 
-## What survived
+## What the projection retains
 
 On a separate set of shared prefixes, a smoothed last-two-character table disagreed
 with Daughter at 4,154 of 12,288 poem positions. We examined those
@@ -155,8 +155,6 @@ positions separately. All programs saw identical prefixes.
 | Centered write energy captured by the projection | 74.34% |
 | Local projected skill, using the same incoming state | 0.9898 |
 | Projected skill against Daughter's own run | 0.9726 |
-| Same next-character choice as Daughter | 88.64% |
-| Same choice after restoring original first-layer attention alone | 92.25% |
 
 Local skill is one minus the sum of squared differences between the
 two paths divided by the squared energy of the centered projected
@@ -164,11 +162,6 @@ reference write. Capture compares that denominator with the energy
 of the full centered write. A skill of 0.9898 says very little about
 the discarded quarter of the energy. It also leaves upstream errors
 out of the comparison.
-
-Restoring first-layer attention alone gained 3.61 percentage points
-(paired 95% interval +2.85 to +4.38). Restoring second-layer attention
-alone gained 3.32 points (+2.56 to +4.09). These effects are now
-similar in size. They need not add together.
 
 ## Paired pointer
 
@@ -194,13 +187,37 @@ The resulting 9,216 coefficients replace 32,768 in this path. The binary
 also retains the full weights for the other modes. Run `just cc-pointer`
 with PyTorch and safetensors, then `just build` to refresh the maps.
 
-The reduced pointer changes the simulator's shared-prefix agreement
-from 94.17% to 94.02% (19 additional mismatches in aggregate). This
+With this pointer, `intertwined` agrees with Daughter on 94.02% of
+[shared prefixes](README.md#rebuild-the-comparison). The factorization
 approximates a bilinear score. It does not prove an exact intertwining
 relation or assign a fixed grammatical role to each axis. The
 [direction study](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80i)
 used a different calibration sample, so its axis numbers are local to
 that study.
+
+## Copy strength
+
+Use `just cc-axes` to regenerate [axes.json](axes.json) from the second
+96 shared histories, skipping the initial position. The [C audit](axes.c.in)
+uses this simulator's own rank-24 maps and approximate states.
+It holds the decoder logits fixed. Let m be the total probability of
+copying, C the conditional character distribution from pooled position
+votes and V the conditional vocabulary distribution. The final mixture
+is (1−m)V + mC. A deletion can alter m and C independently.
+
+| Removed direction | Source changes | Final changes | Shares alone | Mass alone | Mean decrease in m |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1,885 | 449 | 364 | 266 | 6.58 pp |
+| 2 | 980 | 613 | 226 | 555 | 8.29 pp |
+| 3 | 1,107 | 343 | 287 | 275 | 3.90 pp |
+
+Each count is out of 6,048. The last two interventions can change
+the same decision. For 1,105 prefixes ending in 。 ， ？ or ！ with a
+visible non-mark after a mark, removing direction 1 raised the number
+of top sources on punctuation from zero to 26. Post-mark sources fell
+from 918 to 882. Removing direction 2 reduced them to 799. This
+supports a boundary effect and a strong contribution to copy mass.
+No individual direction exclusively controls either behavior.
 
 ## Where to look
 
@@ -210,7 +227,8 @@ that study.
 * The [notebook](simulations.py) uses a different set of poems. Its
   [agreement numbers](README.md#rebuild-the-comparison) cover all positions.
   `corrected` retains dense second-layer attention and dense feed-forward
-  products. Comparing it directly to `intertwined` changes both.
+  products as well as the original pointer. Comparing it directly to
+  `intertwined` changes all three.
 * [Measurement details](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80)
   cover the component interventions and review splits.
 
