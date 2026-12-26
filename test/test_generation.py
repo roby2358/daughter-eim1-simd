@@ -71,5 +71,7 @@ class Generation(unittest.TestCase):
         )
         self.assertEqual(output.count("Learned pointer for repeated 月"), 1)
         rows = [line.split(" TV ")[1] for line in output.splitlines() if " TV " in line]
-        self.assertEqual(rows[1], rows[2])
-        self.assertEqual(rows[3], rows[4])
+        # Intertwined uses 24 directions. The discrete fallback still
+        # uses the full pointer, with and without decoder correction.
+        mass = [float(row.split("copy")[1].split("%")[0]) for row in rows]
+        self.assertEqual(mass, [18.04, 16.87, 18.81, 16.64, 18.55])

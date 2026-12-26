@@ -170,10 +170,42 @@ Restoring first-layer attention alone gained 3.61 percentage points
 alone gained 3.32 points (+2.56 to +4.09). These effects are now
 similar in size. They need not add together.
 
+## Paired pointer
+
+The final query and the key at each candidate position have different
+jobs. The query describes the present context. Half the original key
+comes from the candidate’s predecessor, half from the candidate.
+Intertwined mode computes their compatibility in 24 dimensions.
+
+    query[t] = h[t] Q
+    key[j]   = h[j-1] P + h[j] C
+    score    = dot(query[t], key[j]) / sqrt(128) + position[t,j]
+
+The first key has no predecessor term. Each h is a final normalized
+128-vector. The denominator retains the checkpoint's scale. The scores
+still compete with vocabulary logits in a joint softmax.
+
+[fit_pointer.py](fit_pointer.py) collects queries and split keys on
+the 768 calibration sequences. Thin QR decompositions reduce their
+cross-product to a 128 by 128 matrix. Its SVD pairs read directions
+with key directions. We keep 24, split the singular values equally
+between the two maps by square root, and fold those maps into Q, P and C.
+The resulting 9,216 coefficients replace 32,768 in this path. The binary
+also retains the full weights for the other modes. Run `just cc-pointer`
+with PyTorch and safetensors, then `just build` to refresh the maps.
+
+The reduced pointer changes the simulator's shared-prefix agreement
+from 94.17% to 94.02% (19 additional mismatches in aggregate). This
+approximates a bilinear score. It does not prove an exact intertwining
+relation or assign a fixed grammatical role to each axis. The
+[direction study](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80i)
+used a different calibration sample, so its axis numbers are local to
+that study.
+
 ## Where to look
 
 * `intertwined` uses these heads, signed feed-forward routes and the
-  original neural pointer. `discrete` changes the pointer and vocabulary
+  paired rank-24 pointer. `discrete` changes the pointer and vocabulary
   correction. Use `/ablate PROMPT` to separate those changes.
 * The [notebook](simulations.py) uses a different set of poems. Its
   [agreement numbers](README.md#rebuild-the-comparison) cover all positions.

@@ -7,7 +7,7 @@ the next Chinese character. One executable provides four modes.
 |---|---|---:|
 | `exact` | Original weights with precomputed first-layer pair scores | 100.00% |
 | `corrected` | Exact recent reads, 16 character groups and rank-eight value corrections for older positions | 95.78% |
-| `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention and signed feed-forward routes | 94.17% |
+| `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention, signed feed-forward routes and a rank-24 pointer | 94.02% |
 | `discrete` | The reduced operations plus explicit copy rules and a vocabulary correction | 86.33% |
 
 Agreement counts matching top choices on [12,288 shared prefixes](#rebuild-the-comparison).
@@ -195,9 +195,9 @@ and both signed feed-forward networks fixed.
 
 | Configuration | Copy scores | Vocabulary correction | Top choice | TV from exact | Copy mass |
 |---|---|---|---:|---:|---:|
-| intertwined | Original | Off | 少 28.31% | 0.1593 | 0.89% |
+| intertwined | Rank 24 | Off | 少 28.31% | 0.1593 | 0.89% |
 | pointer | Rules | Off | 少 28.36% | 0.1595 | 0.70% |
-| decoder | Original | On | 少 24.47% | 0.1319 | 0.96% |
+| decoder | Rank 24 | On | 少 24.47% | 0.1319 | 0.96% |
 | discrete | Rules | On | 少 24.52% | 0.1326 | 0.76% |
 
 For this prefix the vocabulary correction brings the distribution
@@ -237,7 +237,8 @@ characters. After three or more identical consecutive tokens, discrete
 mode switches to the learned pointer for the current prediction. It
 uses the approximate final states and keeps the vocabulary correction.
 A different token immediately restores the rules. Try `/inspect 月月月`
-and `/ablate 月月月`. The rule columns are inactive at this position.
+and `/ablate 月月月`. The fallback uses all 128 dimensions, while
+intertwined continues to use 24. The rule columns are inactive at this position.
 
 The learned fallback activated on 61 of the 12,288 shared poem prefixes.
 
@@ -273,12 +274,12 @@ with equal counts of every token across the batch (seed 8142).
 |---|---:|---:|---:|
 | `exact` | 100% | 0 | 100% |
 | `corrected` | 95.78% | 518 | 96.29% |
-| `intertwined` | 94.17% | 716 | 93.23% |
+| `intertwined` | 94.02% | 735 | 93.07% |
 | `discrete` | 86.33% | 1,680 | 89.88% |
 
 Corrected has the best poem agreement among approximations. Intertwined
 is the default so you can study the projection and signed routes while
-keeping Daughter's original pointer. The [component study](INTERTWINER.md#what-survived)
+using the [paired rank-24 pointer](INTERTWINER.md#paired-pointer). The [component study](INTERTWINER.md#what-survived)
 uses separate review sequences and isolates the cost of each substitution.
 
 For sampled poems we start from the first 32 openings (start marker
@@ -292,7 +293,7 @@ The ordinary REPL uses its own random generator.
 |---|---:|---:|
 | `exact` | 0 | None |
 | `corrected` | 1,084 | 6.5 |
-| `intertwined` | 1,040 | 12 |
+| `intertwined` | 1,055 | 12 |
 | `discrete` | 1,276 | 3 |
 
 Positions start at one and exclude the opening. A single insertion can

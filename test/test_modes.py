@@ -108,8 +108,17 @@ def reference(m, ids, group, intertwined):
                 second = sum(rounded(second * (paths == i)[:, None]) for i in range(3))
         x = x + (rms_norm(x) @ first).relu() @ second
     x = rms_norm(x)
+    if intertwined:
+        query, previous, current = x.new_tensor(json.loads(Path("pointer_basis.json").read_text()))
+        key = x @ current.T
+        key[:, 1:] += x[:, :-1] @ previous.T
+        pointer = (x @ query.T) @ key.transpose(1, 2) / 128**0.5
+        pointer += m.W["position.2"][:x.size(1), :x.size(1)]
+        pointer.masked_fill_(torch.ones_like(pointer, dtype=torch.bool).triu(1), -torch.inf)
+    else:
+        pointer = m._scores(x, "pointer", 2)
     both = torch.cat(
-        (x @ m.unembed.T + m.W["bias"][: ids.size(1)], m._scores(x, "pointer", 2)), 2
+        (x @ m.unembed.T + m.W["bias"][: ids.size(1)], pointer), 2
     ).softmax(2)
     return (
         both[:, :, :384]

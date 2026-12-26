@@ -299,7 +299,7 @@ Run `just notebook` to inspect differences across the cached passages.
 |---|---|---|---|---:|
 | `exact` | Exact pair tables | Original projections | Original | 100.00% |
 | `corrected` | Recent exact, older grouped + rank 8 | Original projections | Original | 95.78% |
-| `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | Original | 94.17% |
+| `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | [Rank 24](INTERTWINER.md#paired-pointer) | 94.02% |
 | `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 86.33% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All

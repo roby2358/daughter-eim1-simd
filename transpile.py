@@ -225,6 +225,13 @@ def main():
         raise ValueError("Expected rank-64 projection of width 128")
     def literals(row):
         return ", ".join(x.hex() for x in row)
+    maps = json.loads(Path("pointer_basis.json").read_text())
+    if len(maps) != 3 or any(len(matrix) != 24 or any(len(row) != 128 for row in matrix)
+                             for matrix in maps):
+        raise ValueError("Expected three 24 by 128 pointer maps")
+    template = template.replace("/*@COPY_MAPS@*/", ",\n".join(
+        "{" + ",\n".join("{" + literals(row) + "}" for row in matrix) + "}"
+        for matrix in maps))
     reduced = Path("intertwiner.c.in").read_text()
     reduced = reduced.replace("/*@BASIS@*/", ",\n".join("{" + literals(row) + "}" for row in basis))
     reduced = reduced.replace("/*@RESTORE@*/", literals(projection["restore"]))

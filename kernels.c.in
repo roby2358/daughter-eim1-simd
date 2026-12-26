@@ -144,6 +144,25 @@ static void prepare_features(int n, int begin);
 static void apply_theme(double *out, int t);
 static void discrete_scores(double *out, int t, const double *pos);
 
+// Fold the paired score directions into three 128 -> 24 maps.
+enum { COPY_RANK = 24 };
+static const Row copy_maps[3][COPY_RANK] = {
+/*@COPY_MAPS@*/
+};
+
+static void paired_scores(double *out, int t, const double *pos) {
+    static double keys[T][COPY_RANK];
+    double query[COPY_RANK];
+    for (int i = 0; i < COPY_RANK; i++) {
+        query[i] = dot(h[t], copy_maps[0][i]);
+        keys[t][i] = dot(h[t], copy_maps[2][i]);
+        if (t)
+            keys[t][i] += dot(h[t - 1], copy_maps[1][i]);
+    }
+    for (int j = 0; j <= t; j++)
+        out[j] = dot_n(query, keys[j], COPY_RANK) / sqrt(D) + pos[t * T + j];
+}
+
 static void predict(int n, int begin, int flags, const double *bias, const double *q, const double *key,
                     const double *position) {
     for (int t = begin; t < n; t++) {
@@ -153,6 +172,8 @@ static void predict(int n, int begin, int flags, const double *bias, const doubl
             both[i] = dot(h[t], readout[i]) + bias[t * V + i];
         if (flags & COPY_RULES)
             discrete_scores(both + V, t, position);
+        else if (mode == INTERTWINED)
+            paired_scores(both + V, t, position);
         else
             scores(both + V, pointer_keys, t, q, key, position);
         if (flags & DECODER_RULES)
