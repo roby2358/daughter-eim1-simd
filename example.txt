@@ -1,4 +1,7 @@
 /help
+/descriptors 琴
+/descriptors 26
+/inspect 月月月
 /ff 今夜我
 /unit 1 58 今夜我
 /swap 今夜我

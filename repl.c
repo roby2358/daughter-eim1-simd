@@ -173,12 +173,17 @@ int main(int argc, char **argv) {
             puts("+ /inspect PROMPT   Show discrete clause and theme rules");
             puts("+ /ablate PROMPT   Isolate pointer and decoder changes");
             puts("+ /compare PROMPT   Compare next-character choices");
+            puts("+ /descriptors CHAR|ROW   Descriptor memberships, nearest neighbors or a row");
             puts("+ /groups   First-layer groups   /groups uniform   Recent-context groups");
             puts("+ /quit   Exit");
             continue;
         }
         if (!strcmp(line, "/groups") || !strcmp(line, "/groups uniform")) {
             daughter_groups(stdout, !strcmp(line, "/groups uniform"));
+            continue;
+        }
+        if (!strncmp(line, "/descriptors ", 13)) {
+            daughter_descriptors(stdout, line + 13);
             continue;
         }
         if (!strncmp(line, "/mode ", 6)) {

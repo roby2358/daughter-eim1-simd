@@ -80,7 +80,20 @@ static void copy_features(int *f, int t, int j) {
     memcpy(f, keys, sizeof keys);
 }
 
+// On a triple the discrete history match can overwhelm every alternative.
+static int repeated_cue(int t) {
+    return t >= 2 && ids[t] == ids[t-1] && ids[t] == ids[t-2];
+}
+
 static void discrete_scores(double *out, int t, const double *pos) {
+    if (repeated_cue(t)) {
+        // Previous discrete steps did not populate pointer_keys. Rebuild the
+        // visible keys from the final normalized states before using them.
+        for (int j = 0; j < t; j++)
+            linear(pointer_keys[j], w_pointer_k, h[j]);
+        scores(out, pointer_keys, t, w_pointer_q, w_pointer_k, pos);
+        return;
+    }
     for (int j = 0; j <= t; j++) {
         int f[FIELDS];
         copy_features(f, t, j);

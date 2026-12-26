@@ -6,7 +6,7 @@ when the model chooses the next character.
 
 In `discrete` mode, layer 0 uses character groups and layer 1 uses a
 [rank-64 intertwiner](INTERTWINER.md).
-The pointer adds up rules about the text. **Both feed-forward networks
+The pointer uses rules except after three identical tokens. **Both feed-forward networks
 use signed integer routes during generation.** Original matrices remain
 available for calibration and for exact and corrected generation. Activations,
 scales, normalization, softmax, weighted sums and vocabulary projection
@@ -216,7 +216,16 @@ Daughter can generate a character from its vocabulary or copy one from
 a visible position. The original pointer uses learned query and split-key
 projections on the final normalized states. In [pointer.c.in](pointer.c.in),
 `discrete_scores` replaces those projections with **25 additive lookups**
-and the original pointer position bias.
+and the original pointer position bias on ordinary steps.
+
+**A run of three or more equal tokens** triggers one exception. The
+learned pointer recomputes all visible keys and the current query
+from the simulator's normalized states. Prior rule steps left no
+learned key cache. The vocabulary correction remains active. This is
+an additional learned cost at those positions. We tried suppressing
+the repeated token on the copy path, but that lost 46 correct choices
+on 12,288 poem prefixes. Daughter sometimes continues
+a run. The simulation allows that choice. See [the comparison](README.md#discrete-pointer).
 
 During calibration, `prepare_pointer` subtracts the position bias from
 the exact pointer scores. Each successive table estimates the error
@@ -263,7 +272,7 @@ Run `just notebook` to inspect differences across the cached passages.
 | `exact` | Exact pair tables | Original projections | Original | 100.00% |
 | `corrected` | Recent exact, older grouped + rank 8 | Original projections | Original | 95.78% |
 | `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | Original | 94.17% |
-| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 86.30% |
+| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 86.33% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use the same two-layer architecture. The final transition
@@ -309,10 +318,22 @@ readout[c] = output.word[:, c] + output.meaning × descriptors[:, c]
 ```
 
 The three 128 × 384 arrays indexed by *c* supply columns by lookup.
-The two `.meaning` matrices do the multiplication. **Open question.**
-How much of the similarity between two characters comes from the
-supplied descriptors, and how much comes from the learned word columns
-and projections? The tensor names alone cannot settle that.
+The two `.meaning` matrices do the multiplication.
+[Ex80a](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80a)
+compared twelve groups of four related characters. Mean within-group
+cosine was .444 for descriptors, .409 for input vectors and .459 for
+readout vectors. The identity columns alone scored −.037 and −.017.
+On these groups, most of the positive similarity comes through the
+descriptor pathway. These numbers do not partition the contribution
+of every learned weight.
+
+For an intervention, we compared unseen associates after swapping a
+clause-opening cue, averaging six contrasts on 384 synthetic fillers.
+The same-clause change in log odds fell from .214 with both projections
+to .060 with input alone, .053 with output alone and .025 with neither.
+Neutralizing the first layer's second head between paired prompts
+removed .150 of the effect. The evidence supports transport of cue
+information. It does not identify a single head responsible for mood.
 
 ### Four attention heads · Startup and calibration
 
@@ -381,9 +402,9 @@ through the residual connection.
 
 | Product | From | To | When discrete mode uses it |
 |---|---|---|---|
-| `pointer.q × h` | Final normalized state, 128 | Copy query, 128 | Calibration |
-| `pointer.k × h` | Final normalized state, 128 | Copy key, 128, later combined across adjacent positions | Calibration |
-| `Qcopy × split(Kcopy)ᵀ / √128` | Copy queries and split keys | One score per query and visible source | Calibration, to derive the 25 rules |
+| `pointer.q × h` | Final normalized state, 128 | Copy query, 128 | Calibration and repeated runs |
+| `pointer.k × h` | Final normalized state, 128 | Copy key, 128, later combined across adjacent positions | Calibration and repeated runs |
+| `Qcopy × split(Kcopy)ᵀ / √128` | Copy queries and split keys | One score per query and visible source | Calibration and repeated runs |
 | `readout × h` | Final normalized state, 128 | 384 vocabulary scores before bias | Every prediction |
 | `readout × mean_error[g]` | A group's 128-coordinate state correction | 384 vocabulary corrections | Calibration, then lookup by recent group |
 

@@ -89,6 +89,8 @@ and retains the neural copy pointer. Both feed-forward networks use
 /swap 今夜我
 /groups uniform
 /groups
+/descriptors 琴
+/descriptors 26
 /inspect 春風吹過山，秋雨
 /inspect 春風吹過山，秋雨落在
 /compare 夢裏我還有多
@@ -96,6 +98,13 @@ and retains the neural copy pointer. Both feed-forward networks use
 今夜的月
 /quit
 ```
+
+Use `/descriptors 琴` to see the positive coordinates of the fixed
+descriptor and the six closest other characters by descriptor cosine.
+`/descriptors 26` lists the characters positive on that coordinate,
+including 琴, 弦 and 歌. These overlapping features differ from the
+16 mutually exclusive attention groups. The [thematic probes](INTERTWINER.md#does-the-projection-preserve-a-theme)
+measure how changes in those features affect predictions.
 
 After 秋雨 the next slot is 3. The first example marks 吹 as a match.
 After 秋雨落在 the next slot is 5. The second example marks 春 as an
@@ -240,8 +249,18 @@ remaining error from the previous rules after removing position bias.
 During generation the program adds table entries for character matches,
 groups, up to three characters of matching history, pair exceptions and
 distance. It adds back position bias and pools probability across repeated
-characters. The pointer uses no query or key matrix products during
-generation. Calibration still uses the checkpoint.
+characters. After three or more identical consecutive tokens, discrete
+mode switches to the learned pointer for the current prediction. It
+uses the approximate final states and keeps the vocabulary correction.
+A different token immediately restores the rules. Try `/inspect 月月月`
+and `/ablate 月月月`. The rule columns are inactive at this position.
+
+In a [repetition stress test](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80b),
+we repeated a cue three times and generated 32 characters in each of
+384 continuations. The cue occupied 17.03% of output positions under
+the old rules, 1.63% after this change and 1.88% in exact C. We used
+these cases to design the change. On the separate poem comparison
+below, only 61 of 12,288 prefixes triggered the learned pointer.
 
 The structural rules count characters since `~`, Chinese comma, full
 stop, question mark, exclamation mark or newline. Delimiters have slot
@@ -283,7 +302,7 @@ with equal counts of every token across the batch (seed 8142).
 | `exact` | 100% | 0 | 100% |
 | `corrected` | 95.78% | 518 | 96.29% |
 | `intertwined` | 94.17% | 716 | 93.23% |
-| `discrete` | 86.30% | 1,684 | 89.88% |
+| `discrete` | 86.33% | 1,680 | 89.88% |
 
 Corrected has the best poem agreement among approximations. Intertwined
 is the default so you can study the projection and signed routes while

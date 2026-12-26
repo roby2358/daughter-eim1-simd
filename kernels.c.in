@@ -345,6 +345,8 @@ void daughter_inspect(const char *prompt, FILE *out) {
     int t = n - 1, g = cues[t].topic;
     fprintf(out, "+ Discrete rules | current slot %d | predicting slot %d\n",
             cues[t].slot, cues[t].slot + 1);
+    if (repeated_cue(t))
+        fprintf(out, "+ Learned pointer for repeated %s. Rule columns below are inactive.\n", display(ids[t]));
     if (g < GROUPS) {
         fprintf(out, "+ Recent uniform group %d  ", g + 1);
         for (int c = 0; c < V; c++)
@@ -508,4 +510,52 @@ void daughter_swap(const char *prompt, FILE *out) {
     }
     swap_probe.edit = INTACT;
     mode = save;
+}
+
+
+// Descriptor coordinates overlap. The positive side of a centered row is
+// a useful inspection convention, independent of the compiled group labels.
+void daughter_descriptors(FILE *out, const char *arg) {
+    char *tail;
+    long row = strtol(arg, &tail, 10);
+    if (tail != arg && !*tail && row >= 0 && row < D) {
+        fprintf(out, "+ Descriptor %ld  ", row);
+        for (int c = 0; c < V; c++)
+            if (w_descriptors[row*V+c] > 0)
+                fputs(display(c), out);
+        fputc('\n', out);
+        return;
+    }
+    int id = 0;
+    while (id < V && strcmp(arg, vocab[id]))
+        id++;
+    if (id == V) {
+        fprintf(out, "+ Use one vocabulary character or a row from 0 to %d.\n", D-1);
+        return;
+    }
+    Row query;
+    fprintf(out, "+ Positive coordinates for %s", display(id));
+    for (int k = 0; k < D; k++) {
+        query[k] = w_descriptors[k*V+id];
+        if (query[k] > 0)
+            fprintf(out, " %d", k);
+    }
+    fputs("\n+ Descriptor cosine", out);
+    double similarity[V];
+    for (int c = 0; c < V; c++) {
+        Row other;
+        for (int k = 0; k < D; k++)
+            other[k] = w_descriptors[k*V+c];
+        similarity[c] = c == id ? -INFINITY :
+            dot(query, other) / sqrt(dot(query, query)*dot(other, other));
+    }
+    for (int i = 0; i < 6; i++) {
+        int best = 0;
+        for (int c = 1; c < V; c++)
+            if (similarity[c] > similarity[best])
+                best = c;
+        fprintf(out, "  %s %.3f", display(best), similarity[best]);
+        similarity[best] = -INFINITY;
+    }
+    fputc('\n', out);
 }

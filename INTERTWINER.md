@@ -201,3 +201,39 @@ similar in size. They need not add together.
   [ex84](https://github.com/roby2358/agi2/tree/main/poyaysis/ex84)
   tests projection choices. [ex85](https://github.com/roby2358/agi2/tree/main/poyaysis/ex85)
   tests composition. Its `signed` arm preceded the rank-eight update to `intertwined`. Its earlier arm named `intertwined` still used dense products.
+
+## Does the projection preserve a theme?
+
+If we change 琴 to 樹, does the model shift its preference from
+音弦歌 toward 枝葉木? None of those six alternatives occurs in the
+passage. Copying cannot supply them. We measured the change in log
+odds of the two sets on six contrasts in 96 synthetic contexts.
+
+| Mode | Same clause | Next clause | Mean absolute error across six same-clause contrasts |
+|---|---:|---:|---:|
+| Exact | .2153 | .0880 | 0 |
+| Corrected | .1989 | .0778 | .0178 |
+| Intertwined | .2250 | .0871 | .0256 |
+| Discrete | .2424 | .0872 | .0340 |
+
+The next-clause averages agree closely, yet individual contrasts can
+change sign. Corrected had the lowest error across the six contrasts.
+A cue generally raised the mass of both sets relative to neutral filler.
+Related alternatives gained more. These results support a preference
+among alternatives and give little reason to forbid a contrasting word.
+
+[Ex80a](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80a)
+also reassigned the descriptors of entire groups. Consistent changes
+at both ends preserved much of the effect. Mismatching the assignments
+removed it. [Ex80b](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80b)
+repeated this test in C on 24 contexts. The same-clause advantage of
+consistent assignment was .212 for exact and .190 for intertwined.
+Transferring a thematic direction in the residual stream also favored
+unseen associates, and removing it weakened that preference.
+
+The descriptor reassignment tests a shared code at input and output.
+The rank-64 projection above acts on contextual states between layers.
+These experiments test behavior downstream of the projection without
+establishing a new exact intertwining identity. A separate stress test
+exposed excessive copying even when these semantic scores looked good.
+See [the pointer change](README.md#discrete-pointer).

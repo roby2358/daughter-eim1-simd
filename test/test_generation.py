@@ -9,7 +9,7 @@ import unittest
 class Generation(unittest.TestCase):
     def test_incremental(self):
         text = "~我愛你，你愛我。" * 10 + "".join(json.loads(Path("build/config.json").read_text())["vocab"])
-        prompts = [text[:n] for n in (1, 64, 128, 129, 193, 245)]
+        prompts = [text[:n] for n in (1, 64, 128, 129, 193, 245)] + ["~今夜月月月月夜"]
         for mode in ("exact", "corrected", "intertwined", "discrete"):
             with self.subTest(mode=mode):
                 cmd = ["build/daughter", "--mode", mode]
@@ -53,3 +53,23 @@ class Generation(unittest.TestCase):
         self.assertIn("春🙂".encode(), result)
         self.assertNotEqual(subprocess.run(["build/daughter", b"\xc2"],
                                           capture_output=True).returncode, 0)
+
+    def test_descriptors(self):
+        output = subprocess.check_output(
+            ["build/daughter"], text=True,
+            input="/descriptors 26\n/descriptors 琴\n/descriptors 128\n/quit\n",
+        )
+        self.assertIn("唱聲歌音喚樂聞戲曲詩弦響琴", output)
+        self.assertIn("Positive coordinates for 琴 26", output)
+        self.assertIn("弦 0.764", output)
+        self.assertIn("one vocabulary character", output)
+
+    def test_triple_pointer(self):
+        output = subprocess.check_output(
+            ["build/daughter"], text=True,
+            input="/inspect 月月\n/inspect 月月月\n/inspect 月月月夜\n/ablate 月月月\n/quit\n",
+        )
+        self.assertEqual(output.count("Learned pointer for repeated 月"), 1)
+        rows = [line.split(" TV ")[1] for line in output.splitlines() if " TV " in line]
+        self.assertEqual(rows[1], rows[2])
+        self.assertEqual(rows[3], rows[4])
