@@ -1,4 +1,4 @@
-"""Fit ex87's two output bases from the pinned first-layer writes."""
+"""Fit the two output bases from the pinned first-layer writes."""
 import json
 from pathlib import Path
 

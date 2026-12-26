@@ -1,4 +1,4 @@
-"""Reproduce the frozen ex84 state basis and two calibration offsets."""
+"""Reproduce the frozen state basis and two calibration offsets."""
 
 import json
 from pathlib import Path

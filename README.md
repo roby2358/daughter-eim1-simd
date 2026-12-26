@@ -1,22 +1,24 @@
 # Daughter EIM1 SIMD
 
-How does Daughter decide what to copy when it writes Chinese poetry?
-This project reconstructs the EIM1 Daughter transformer in C, then
-keeps recent first-layer reads exact, groups older sources and uses a
-[rank-64 intertwiner](INTERTWINER.md) in the second. You can compare
-the original model with three approximations and inspect where their
-predictions diverge.
+Run the EIM1 Daughter poetry model in C and inspect how it chooses
+the next Chinese character. One executable provides four modes.
 
-The most discrete version is a **hybrid neural-symbolic model**. We can
-trace where it retrieves information. The embeddings, both feed-forward
-networks and the vocabulary readout still carry learned computation.
-Our [first neuron interventions](DISCRETE.md#what-the-feed-forward-neurons-respond-to)
-found a clause-opening signal in both layers.
+| Mode | What it computes | Agreement with Daughter |
+|---|---|---:|
+| `exact` | Original weights with precomputed first-layer pair scores | 100.00% |
+| `corrected` | Exact recent reads, 16 character groups and rank-eight value corrections for older positions | 95.78% |
+| `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention and signed feed-forward routes | 94.17% |
+| `discrete` | The reduced operations plus explicit copy rules and a vocabulary correction | 86.33% |
 
-On x86-64 Linux with AVX2, a single C
-executable runs the step-400 Daughter transformer. The first build downloads
-the pinned Python implementation, checkpoint and character vocabulary,
-verifies their SHA-256 hashes, and transpiles the model into C.
+Agreement counts matching top choices on [12,288 shared prefixes](#rebuild-the-comparison).
+All modes retain learned weights. The [discrete walkthrough](DISCRETE.md)
+traces a prediction from character groups to candidate probabilities.
+[The intertwiner](INTERTWINER.md) explains the projection used by the
+two reduced modes.
+
+The first build downloads the pinned step-400 checkpoint, vocabulary
+and Python implementation, verifies their hashes and generates C.
+The executable targets x86-64 Linux with AVX2.
 
 ## Try it
 
@@ -69,19 +71,12 @@ and move the sequence slider to inspect a row. The notebook highlights
 every differing character and outlines the first difference. See
 [Rebuild the comparison](#rebuild-the-comparison) for the measurements.
 
-The final chart uses [boundaries.json](boundaries.json), a separate
-component study. Choose the starting mode and the positions to compare.
-To refresh this chart, run `just cc-boundaries` in the sibling agi2
-repository under `poyaysis/ex80`, then copy its boundaries.json here.
-The notebook reads both caches offline.
+The visible-length slider shows which first-layer reads stay exact
+as a prefix grows.
 
-## Inspect the 16 groups
-[How discrete mode works](DISCRETE.md) follows one prediction through all four attention heads, both feed-forward networks and the copy pointer.
+## Inspect a prediction
 
-**The default is `intertwined`.** It projects the live first-layer state
-into 64 coordinates, computes both second-layer attention writes there
-and retains the neural copy pointer. Both feed-forward networks use
-31-level signed routes. Run `just repl` and try these commands.
+Run `just repl` and try these commands.
 
 ```text
 /ff 今夜我
@@ -126,8 +121,10 @@ knows that a second-position query is looking at a third-position
 candidate. The next rule fits only the remaining error. A marker in
 the Rule column identifies a relationship and does not guarantee a bonus.
 
+## Inspect the 16 groups
+
 The two partitions in [groups.json](groups.json) come from cutting two
-ex80 Ward trees at 16 groups. They cluster characters by first-layer
+Ward clustering trees at 16 groups. They cluster characters by first-layer
 query scores, key scores and projected values. The groups describe
 similar behavior and can mix several meanings.
 
@@ -150,14 +147,14 @@ neighbors and three opposed neighbors. The cosine compares original
 output columns. Activation and write length are measured separately
 for exact and discrete inference.
 
-- `/ff PROMPT` shows activations for the five units studied in ex83.
+- `/ff PROMPT` shows activations for five selected units.
   The counts describe the signs of each unit's 128 outgoing routes.
 - `/swap PROMPT` tests units 58 and 123 in both directions on the exact
   model. Silence removes the recipient's write. Expression borrows the
   donor's output direction. Recognition borrows its input row. Both
   applies the two changes together. The donor stays active.
-- `/ablate PROMPT` separates the effects of copy rules, vocabulary
-  corrections and feed-forward routing.
+- `/ablate PROMPT` separates the effects of copy rules and vocabulary
+  corrections with feed-forward routing held fixed.
 
 All three diagnostics and `/unit` leave your generation mode intact.
 A swap affects every visible position for that test. TV measures the
@@ -172,44 +169,23 @@ Use `just poem "今夜的月" exact` for the checkpoint path. Run
 prediction, probability and total variation distance from exact mode.
 The comparison runs before temperature and unknown-character filtering.
 
-| Mode | Computation |
-|---|---|
-| `exact` | All first-layer pairs tabulated exactly, original second layer and pointer |
-| `corrected` | Recent quarter exact, older sources use 16 groups and rank-8 corrections, original second layer and pointer |
-| `intertwined` | Same recent-quarter first layer, rank-64 signed second-layer attention, signed feed-forward routes and neural pointer |
-| `discrete` | Intertwined computation plus copy rules and vocabulary correction |
-
-The former `combined` mode survives as an experimental control in ex80.
-All modes retain residual additions, positional biases and joint
-vocabulary/copy softmax. Exact and corrected use dense feed-forward
-matrices. The [ex80 group sweep](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80#how-many-first-layer-groups)
-varied group count from 2 to 384 under seven exception budgets.
+All modes use residual additions, positional biases and a shared
+normalization for vocabulary and copy scores. Exact and corrected use
+dense feed-forward matrices. Intertwined and discrete use signed routes.
 
 ### Which reads stay exact?
 
-Each first-layer head spends its exact reads on the most recent quarter
+In the three approximate modes, each first-layer head spends its exact reads on the most recent quarter
 of the visible prefix. With 64 visible characters, that means 31 of 127
 key halves and 16 of 64 values. Earlier characters still participate in
 attention. The same character can therefore supply an exact value in
 one sentence position and a group-based value in another. Try the
 visible-length slider in `just notebook`.
 
-[Ex95](https://github.com/roby2358/agi2/tree/main/poyaysis/ex95) found
-that this rule beat ranking the errors of individual characters and
-pairs. [Ex96](https://github.com/roby2358/agi2/tree/main/poyaysis/ex96)
-replicated the result and found no reliable benefit from dividing the
-budget differently between heads. The rule needs no priority table.
-This executable still holds the full checkpoint and exact tables.
-
-### Why eight coordinates?
-
-The [first-layer study](INTERTWINER.md#why-the-first-layer-matters)
-found that restoring the values each head retrieves helped more than
-restoring its addressing scores. Each head now adjusts a group mean with
-eight coordinates per character. This uses the same 8,192 correction
-coefficients as the former 32 exceptions. The notebook compares ranks
-on a separate review set. See [the calculation](DISCRETE.md#what-a-character-adds-to-its-group)
-for the from-to maps and instructions for refitting the bases.
+The executable keeps exact tables for recent reads. For older values,
+each head uses eight coordinates per character to recover differences
+within a group. See [the calculation](DISCRETE.md#what-a-character-adds-to-its-group)
+for the maps and instructions for refitting the bases.
 
 ## Separate pointer and decoder changes
 
@@ -239,10 +215,11 @@ sampled from the pinned model at temperature 0.85 in batches of 96
 using seeds 8000 through 8007. [The projection](INTERTWINER.md) was
 fit on the first 192. The build embeds the projection and IDs in C.
 
-On first use of the output rules, the program fits them on all 768
-sequences. To keep ex85's decoder correction fixed, this calibration
-still uses the original 2,048 pair exceptions, 32 value exceptions and the earlier three-character lookup in [context.c.in](context.c.in).
-All four public modes bypass that lookup when predicting on your prompt.
+On first use of the output rules, the program fits 25 copy tables and
+a vocabulary correction on these sequences. [context.c.in](context.c.in)
+provides a three-character reference lookup for estimating the correction.
+Its fixed exception masks apply only during calibration. All four modes
+use the live prefix when predicting.
 
 ## Discrete pointer
 
@@ -262,27 +239,21 @@ uses the approximate final states and keeps the vocabulary correction.
 A different token immediately restores the rules. Try `/inspect 月月月`
 and `/ablate 月月月`. The rule columns are inactive at this position.
 
-In a [repetition stress test](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80b),
-we repeated a cue three times and generated 32 characters in each of
-384 continuations. The cue occupied 17.03% of output positions under
-the old rules, 1.63% after this change and 1.88% in exact C. We used
-these cases to design the change. On the separate poem comparison
-below, only 61 of 12,288 prefixes triggered the learned pointer.
+The learned fallback activated on 61 of the 12,288 shared poem prefixes.
 
 The structural rules count characters since `~`, Chinese comma, full
 stop, question mark, exclamation mark or newline. Delimiters have slot
 zero. Roles distinguish slots 0, 1, 2, 3 and 4 or later. For predictions
 1–3 we test whether a source in an earlier clause occupies that slot.
 Later predictions test whether a source opens an earlier clause.
-These are explicit approximations of ex80's distance findings. The
-simulator never has to infer a slot from two attention decay slopes.
+The program counts these slots directly.
 
 Recent context uses the last eight visible positions, including the
 current one, with integer weights 8 through 1. Delimiters, spaces and
 unknown tokens get no vote. The most heavily weighted uniform group
 and the accumulated evidence for each source group index two copy
-tables. The decoder adds the mean exact-minus-legacy logit residual
-for the winning group, shrunk by n/(n+8). No evidence gives zero decoder
+tables. The decoder compares exact vocabulary scores with the calibration
+lookup. It adds the winning group’s mean difference, shrunk by n/(n+8). No evidence gives zero decoder
 adjustment. These are empirical group associations, not a semantic
 parser. All corrections come from the existing calibration batch, with
 no gradient training.
@@ -291,13 +262,7 @@ no gradient training.
 
 Run `just benchmark` with PyTorch, NumPy and safetensors installed.
 The benchmark writes [simulations.json](simulations.json). The notebook
-reads this file directly, including after `just clean`. Its last two panels
-use separate saved studies. [boundaries.json](boundaries.json) comes
-from running `just cc-boundaries` in [ex80](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80)
-against this simulator. [ex87.json](ex87.json) contains counts,
-coefficient budgets and top-choice agreement from the original
-[ex87 results](https://github.com/roby2358/agi2/blob/main/poyaysis/ex87/results.json).
-There, “32 exceptions” refers to the former simulator.
+reads this file directly, including after `just clean`.
 
 The shared-prefix test compares the top choice at each of 64 positions
 in 192 generated sequences (seeds 8140–8141). All programs read the same
@@ -334,12 +299,7 @@ Positions start at one and exclude the opening. A single insertion can
 shift many later comparisons. The median excludes identical sequences.
 These counts depend on the sampled openings and draws.
 
-The earlier rank-8 version of `intertwined` used fixed exceptions for
-scores and grouped values at every distance. Switching to the recent
-quarter raised shared-prefix agreement from 91.35% to 94.17%.
-On the same sampled openings the median first difference moved from
-4.5 to 12 and character differences fell from 1,218 to 1,040.
-These results measure fidelity to Daughter, not literary quality.
+These results measure fidelity to Daughter. They do not assess poetic quality.
 
 On a separate set of 803 test positions, `exact` matched the reference
 top choice throughout. The largest absolute log probability difference
@@ -379,7 +339,11 @@ width divisible by eight so each key half fills whole four-double vectors. [repl
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks
 all 384 log probabilities at 803 positions with absolute tolerance 1e-10.
-The tests also check corrected and intertwined modes against Python, window rollover, causality, normalization and paired sampling.
+The tests compare corrected and intertwined modes against Python,
+check discrete predictions against the shared cache, and exercise
+window rollover, causality, normalization and paired sampling.
+To compare the full discrete distributions with another build, run
+`DAUGHTER_REFERENCE=/path/to/daughter just test` with a separate executable.
 
 ## Model source
 

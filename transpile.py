@@ -171,8 +171,9 @@ def rules():
         ("pair_exception", "pairs", "V * V", 384**2),
         ("legacy_value_exception", "characters", "V", 384),
     ]:
-        lines.append(f"static const unsigned char {name}[2][{size}] = {{")
-        for group in groups:
+        count = 2 if field == "labels" else 1
+        lines.append(f"static const unsigned char {name}[{count}][{size}] = {{")
+        for group in groups[:count]:
             entries = group[field]
             if any(type(i) is not int or not 0 <= i < limit for i in entries):
                 raise ValueError(field)
@@ -250,7 +251,7 @@ def main():
     if template.count("/*@") != 1:
         raise ValueError("Unresolved C template marker")
     before, after = template.split("/*@CONSTANTS@*/")
-    # A concurrent review build may still be reading the previous source.
+    # Publish complete files for concurrent builds.
     with TemporaryDirectory(dir="build") as temp:
         source = Path(temp) / "daughter.c"
         header = Path(temp) / "daughter.h"

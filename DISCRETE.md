@@ -45,17 +45,8 @@ before sampling temperature and unknown-character exclusion.
    character, add vocabulary mass and normalize. Try `/ledger 月月月`
    to see the learned fallback.
 
-The rearrangement follows ex80d. It retains matrix arithmetic and
-attention. It exposes what each stage contributes to the distribution
-without assigning a human meaning to every learned coordinate.
-
-The procedural version matched the previous discrete executable at all
-15,564 tested positions, including the two shared comparison panels,
-repetition and window rollover. The maximum total variation between
-their distributions was 2.33 × 10⁻¹⁵. To repeat the distribution check,
-set `DAUGHTER_REFERENCE` to the path of a saved pre-port executable
-when running `just test`. The cached winner and ledger checks run
-without that executable.
+The ledger exposes each stage's contribution to the distribution.
+The underlying computation still uses matrix arithmetic and attention.
 
 ## Follow one prediction
 
@@ -92,7 +83,7 @@ program builds its tables in two stages.
 
 1. At startup, `daughter_init` builds the 384 input and readout vectors
    and compiles the first-layer tables and reduced second-layer heads.
-2. On first use of output rules, the legacy lookup and pointer calibrate against
+2. On first use of output rules, the three-character lookup and pointer calibrate against
    the frozen model using the 768 sequences of 64 characters in
    [calibration.txt](calibration.txt). They estimate means and corrections
    without gradient training. The process reuses those tables for later prompts.
@@ -116,8 +107,7 @@ output projection inside the weighted sum works because it is linear.
 The discrete approximation groups those results into 16 frequency-weighted
 classes. A score lookup uses the query group, the source group and a flag
 saying whether the two characters are identical. The head uses exact scores for recent
-key halves. The previous fixed pair exceptions remain in legacy
-calibration only. Those rules determine **addressing**, the weight
+key halves. Those rules determine **addressing**, the weight
 given to each source. The following calculation determines **retrieval**,
 the vector each source contributes.
 
@@ -153,16 +143,10 @@ safetensors, then `just build` to include them in the executable.
 | A C during inference, with C = R Bᵀ | Attention weights on older positions, zero on exact reads | Eight weighted coordinates per query, using the corresponding rows of C |
 | (A C) B | Weighted coordinates | 128-number correction added to the weighted older group means alongside exact recent writes |
 
-For example, 風 and 吹 share a group. The former approximation gave
-ordinary members of that group identical writes. Now even when they
-receive the same weight, their codes can carry different information.
-The feed-forward network then **transforms** the residual after both
-heads have contributed. We have no reliable semantic names for the
-eight directions.
-
-The two bases and codes use 2 × 8 × (128 + 384) = 8,192 coefficients,
-the same count as 32 full exceptions per head. This counts the
-correction alone. The executable still keeps exact tables for comparison.
+For example, 風 and 吹 share a group. Even with identical attention
+weights their codes can carry different information. We have no reliable
+semantic names for the eight directions. The two bases and codes use
+2 × 8 × (128 + 384) = 8,192 coefficients in addition to the exact tables.
 
 ### Head 0 · Steeper distance penalty
 
@@ -238,9 +222,6 @@ as averaging the individual writes, up to floating-point rounding.
 The program adds the two 64-coordinate writes, projects back to 128 coordinates and restores
 the mean write outside the projection once.
 
-Only decoder calibration still uses the older three-character lookup.
-This keeps the output correction comparable across experiments.
-
 ### Feed-forward network 1 · Prepare the readout
 
 The second call to `feedforward` uses a different pair of learned
@@ -300,7 +281,7 @@ vectors and bias in the proposal and context steps above. In discrete mode,
 the last eight positions also vote for one of the 16 **uniform** groups,
 with weights from eight down to one. Delimiters, spaces and unknown
 characters abstain. The winning group selects a vector of 384 corrections
-estimated from the difference between exact and legacy lookup vocabulary
+estimated from the difference between exact and calibration lookup vocabulary
 scores. With no votes, the correction is zero.
 
 `combine_candidates` subtracts a shared maximum from both sets of scores
@@ -366,7 +347,7 @@ readout[c] = output.word[:, c] + output.meaning × descriptors[:, c]
 
 The three 128 × 384 arrays indexed by *c* supply columns by lookup.
 The two `.meaning` matrices do the multiplication.
-[Ex80a](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80a)
+[A descriptor probe](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80a)
 compared twelve groups of four related characters. Mean within-group
 cosine was .444 for descriptors, .409 for input vectors and .459 for
 readout vectors. The identity columns alone scored −.037 and −.017.
@@ -457,7 +438,7 @@ through the residual connection.
 | `readout × mean_error[g]` | A group's 128-coordinate state correction | 384 vocabulary corrections | Calibration, then lookup by recent group |
 
 Here `readout` stacks the 384 character vectors as rows. For group *g*,
-`mean_error[g]` is the sum of the exact minus legacy lookup normalized states
+`mean_error[g]` is the sum of the exact minus calibration lookup normalized states
 divided by the observation count plus eight. The simulator uses the
 same readout matrix to translate both a state and a correction into
 character scores.
@@ -523,8 +504,6 @@ combinations of units could still encode repetition.
 
 ## Signed feed-forward routes
 
-[Ex81](https://github.com/roby2358/agi2/tree/main/poyaysis/ex81) asked
-whether we could split each dense product into simpler functions.
 At startup [feedforward.c.in](feedforward.c.in) compiles each of the four
 128 × 128 matrices into codes from −15 to +15. Each row gets a scale equal
 to its largest absolute weight divided by 15. The FFN0 output matrix gets
@@ -545,13 +524,8 @@ This recovers the product with rounded weights. The three FFN0 groups came from 
 probes. Control edits produced similar responses. The path numbers
 identify numerical partitions with no established semantic meaning.
 
-[Ex82](https://github.com/roby2358/agi2/tree/main/poyaysis/ex82) found
-that 256 patterns of four routes could reconstruct 96.02% of the
-seven-level experiment's codes. Shuffling within rows gave the same
-result. We kept individual routes. There are still 65,536 signed codes
-and 768 active scales, plus the original weights for the other modes.
-The 31-level choice favors fidelity. The experiment did not establish
-a speed or memory advantage.
+The four matrices use 65,536 signed codes and 768 active scales.
+The original weights remain available for the dense modes.
 
 ## Recognition and expression
 
@@ -563,7 +537,7 @@ character. The neighbors use the original output-column cosine in every
 mode. The discrete write length uses the reconstructed coefficients.
 Both the incoming state and the routes can change an activation.
 
-[Ex83](https://github.com/roby2358/agi2/tree/main/poyaysis/ex83)
+[A paired intervention](https://github.com/roby2358/agi2/tree/main/poyaysis/ex83)
 found that FFN1 units 58 and 123 have output cosine +0.394 and input
 cosine −0.161. Unit 58 responds positively to the pronoun group and
 123 negatively. In `/swap PROMPT` we use exact inference and intervene
@@ -578,8 +552,7 @@ No change persists after this command.
 | 58 receives from 123 | .00528 | .00383 | .00863 | .00770 |
 | 123 receives from 58 | .00198 | .00201 | .00435 | .00514 |
 
-These are ex83's mean TV distances from intact Daughter on eligible
+These are mean TV distances from intact Daughter on eligible
 positions in 128 additional generated sequences. On a single prompt
 the ordering can change. The asymmetry is why generation keeps both
-units independent. Run `just cc-export-ff` in agi2/poyaysis/ex80 to
-regenerate the path assignments and RMS ratio in build/feedforward.json.
+units independent.

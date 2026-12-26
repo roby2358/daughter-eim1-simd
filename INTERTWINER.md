@@ -52,7 +52,7 @@ $$
 Here μ is the mean input state. The offset restores the average in
 directions outside the projection. It cannot recover the particular
 details discarded from x. In this PCA basis the least-squares lift
-of ex84 has linear part Uᵀ.
+has linear part Uᵀ.
 
 [projection.json](projection.json) stores the rows of Uᵀ, the input
 offset b and a **separate** output offset computed from the mean
@@ -113,18 +113,8 @@ read** using split keys and **what to retrieve** using character values.
 Its feed-forward network then transforms the updated state. Any errors
 there change the input to the rank-64 projection.
 
-[Ex86](https://github.com/roby2358/agi2/tree/main/poyaysis/ex86)
-separated those decisions on 4,077 poem positions where a last-two-token
-table missed. Restoring exact first-layer scores alone raised agreement
-from 79.00% to 79.42%. Restoring exact values alone raised it to 90.21%.
-That finding led us to keep the addressing rules and change the values.
-
-[Ex87](https://github.com/roby2358/agi2/tree/main/poyaysis/ex87)
-replaced 32 literal exceptions with a rank-eight correction for every
-character in each head. On a fresh 4,014 misses this raised agreement
-from 79.37% to 83.98% at the same coefficient count. The paired 95%
-interval for the gain was 3.08 to 6.11 percentage points. That recovered
-40.6% of the gap to exact values, below the original 80% target.
+The three approximate modes use a rank-eight correction to preserve
+differences between characters that share a group.
 
 There is a precise linear identity here. Let R contain the deviations
 from group means at the source positions, A the attention weights with recent entries zeroed
@@ -141,14 +131,9 @@ harder question because its projection can change A itself.
 
 ## Where the projection applies
 
-[Ex93](https://github.com/roby2358/agi2/tree/main/poyaysis/ex93) let
-individual characters bypass the group rule. This improved agreement
-but used exact scores for nearly 94% of poem lookups. Ex94–96 counted
-the actual reads and tested selection by error, frequency and distance.
-
-In the current first layer, let M select the recent value positions,
-W be the original source writes and G their group means. With B as
-above, the update for attention weights A is
+Let M select recent value positions. Write W for the original source
+writes and G for their group means. With basis B and attention weights
+A, the update is
 
     (A ⊙ M) W + (A ⊙ (1 − M)) (G + (W − G) Bᵀ B)
 
@@ -161,7 +146,7 @@ projection and its reduced attention operators remain fixed.
 
 ## What survived
 
-On the ex85 review set with the updated C simulator, a smoothed last-two-character table disagreed
+On a separate set of shared prefixes, a smoothed last-two-character table disagreed
 with Daughter at 4,154 of 12,288 poem positions. We examined those
 positions separately. All programs saw identical prefixes.
 
@@ -180,11 +165,6 @@ of the full centered write. A skill of 0.9898 says very little about
 the discarded quarter of the energy. It also leaves upstream errors
 out of the comparison.
 
-With rank-eight values at every distance, local skill was also
-0.9898. The recent-quarter rule raised skill against Daughter's own
-run from 0.9391 to 0.9726 and agreement from 84.62% to 88.64%.
-This improvement came from changing the incoming states.
-
 Restoring first-layer attention alone gained 3.61 percentage points
 (paired 95% interval +2.85 to +4.38). Restoring second-layer attention
 alone gained 3.32 points (+2.56 to +4.09). These effects are now
@@ -199,11 +179,8 @@ similar in size. They need not add together.
   [agreement numbers](README.md#rebuild-the-comparison) cover all positions.
   `corrected` retains dense second-layer attention and dense feed-forward
   products. Comparing it directly to `intertwined` changes both.
-* [ex80](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80)
-  supplies the component interventions and review splits.
-  [ex84](https://github.com/roby2358/agi2/tree/main/poyaysis/ex84)
-  tests projection choices. [ex85](https://github.com/roby2358/agi2/tree/main/poyaysis/ex85)
-  tests composition. Its `signed` arm preceded the rank-eight update to `intertwined`. Its earlier arm named `intertwined` still used dense products.
+* [Measurement details](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80)
+  cover the component interventions and review splits.
 
 ## Does the projection preserve a theme?
 
@@ -225,14 +202,10 @@ A cue generally raised the mass of both sets relative to neutral filler.
 Related alternatives gained more. These results support a preference
 among alternatives and give little reason to forbid a contrasting word.
 
-[Ex80a](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80a)
-also reassigned the descriptors of entire groups. Consistent changes
-at both ends preserved much of the effect. Mismatching the assignments
-removed it. [Ex80b](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80b)
-repeated this test in C on 24 contexts. The same-clause advantage of
-consistent assignment was .212 for exact and .190 for intertwined.
-Transferring a thematic direction in the residual stream also favored
-unseen associates, and removing it weakened that preference.
+[Descriptor interventions](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80b)
+also tested the C program on 24 contexts. Consistent assignments at
+input and output beat mismatched ones by .212 in exact mode and .190
+in intertwined mode on the same-clause measure.
 
 The descriptor reassignment tests a shared code at input and output.
 The rank-64 projection above acts on contextual states between layers.

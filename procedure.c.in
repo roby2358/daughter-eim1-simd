@@ -1,4 +1,4 @@
-// ex80d. One row per stage of the last character, in vocabulary coordinates.
+// One row per stage of the last character, in vocabulary coordinates.
 // The first three rows are logits. The final column comes from lp[t].
 typedef struct {
     double proposal[V], context[V], topic[V];

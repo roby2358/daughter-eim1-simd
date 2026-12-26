@@ -20,9 +20,7 @@ def _():
         "intertwined": "#a066c4",
         "discrete": "#d46129",
     }
-    review = json.loads(Path(__file__).with_name("boundaries.json").read_text())
-    retrieval = json.loads(Path(__file__).with_name("ex87.json").read_text())
-    return cache, colors, escape, go, median, mo, retrieval, review
+    return cache, colors, escape, go, median, mo
 
 
 @app.cell
@@ -323,87 +321,6 @@ def _(go, length, mo):
     ))
     _fig.update_layout(height=205, margin=dict(t=10,b=40), xaxis_title="Source position, oldest to newest")
     mo.vstack([mo.md(f"**{_k} exact key halves · {_n//4} exact values** per head. Green is exact. Gray is grouped. Position zero has no previous key."), mo.ui.plotly(_fig)])
-    return
-
-
-@app.cell
-def _(mo):
-    corpus = mo.ui.radio(["poems", "balanced"], value="poems", inline=True, label="Review set")
-    selection = mo.ui.radio(["all", "miss", "both"], value="miss", inline=True, label="Positions")
-    strategy = mo.ui.radio(["intertwined", "discrete"], value="intertwined", inline=True, label="Starting mode")
-    mo.vstack([
-        mo.md("""
-        ### Which substitution changes the prediction?
-        This ex80 study rerun with recent-quarter reads holds the prefix fixed. **Miss** selects positions where a
-        last-two-character table disagrees with Daughter. **Both** also requires disagreement
-        when we remove the original second-layer attention. Each row restores one original
-        component at every position. The changes are independent comparisons to the starting mode.
-        """),
-        corpus, selection, strategy,
-    ])
-    return corpus, selection, strategy
-
-
-@app.cell
-def _(corpus, go, mo, review, selection, strategy):
-    _report = review[corpus.value]
-    _key = selection.value
-    _base = strategy.value
-    _rows = {k.partition("+")[2] or "Unchanged": v[_key]
-             for k, v in _report["scores"].items() if k.partition("+")[0] == _base}
-    _row = _rows["Unchanged"]
-    _g = _row["local"]
-    _fig = go.Figure(go.Bar(
-        x=list(_rows), y=[r["top"] for r in _rows.values()],
-        text=[f"{r['top']:.2%}" for r in _rows.values()], textposition="outside",
-        marker_color=["#47546f"] + ["#16847a"]*(len(_rows)-1),
-    ))
-    _fig.update_layout(yaxis=dict(range=[0,1.08],tickformat=".0%",title="Agreement with Daughter"),
-                       xaxis_title="Component restored",height=360,margin=dict(t=15))
-    mo.vstack([
-        mo.md(f"""**{_report['counts'][_key]:,} positions** · Original mode before restoration
-
-        Projected skill on the same input **{_g['skill']:.4f}** · Captured write energy **{_g['capture']:.2%}**
-        · Skill against Daughter's own write **{_row['original']['skill']:.4f}**.
-        The first score checks the reduced heads locally. The last includes upstream error.
-        """),
-        mo.ui.plotly(_fig),
-        mo.md("Review seeds 8900–8902. See INTERTWINER.md for the projection and the limits of these scores."),
-    ])
-    return
-
-
-@app.cell
-def _(corpus, go, mo, retrieval, selection):
-    _data = retrieval[corpus.value]
-    _key = selection.value
-    _rows = _data["scores"]
-    _old = _rows["32 exceptions"][_key]
-    _delta = 100 * (_rows["Rank 8"][_key] - _old)
-    _fig = go.Figure(go.Bar(
-        x=list(_rows),
-        y=[r[_key] for r in _rows.values()],
-        text=[f"{r[_key]:.2%}" for r in _rows.values()],
-        textposition="outside",
-        customdata=[r["cost"] for r in _rows.values()],
-        hovertemplate="%{x} · %{customdata:,} coefficients<br>%{y:.2%} agreement<extra></extra>",
-        marker_color=["#16847a" if k == "Rank 8" else "#47546f" for k in _rows],
-    ))
-    _fig.update_layout(yaxis=dict(range=[0, 1.1], tickformat=".0%", title="Agreement with Daughter"),
-                       height=360, margin=dict(t=15))
-    mo.vstack([
-        mo.md(f"""
-        ### Earlier experiment · What do the first two heads retrieve?
-        **{corpus.value} · {_key} · {_data['counts'][_key]:,} positions** using the selectors above.
-        This [ex87 comparison](https://github.com/roby2358/agi2/tree/main/poyaysis/ex87)
-        holds **addressing** (which sources receive weight) and **transformation**
-        (the signed networks and neural readout) fixed. Only **retrieval** changes.
-        Rank 8 moves agreement by **{_delta:+.2f} percentage points** at the old
-        budget of 8,192 correction coefficients.
-        """),
-        mo.ui.plotly(_fig),
-        mo.md("Seeds 87000–87002. This historical sweep uses the old fixed pair exceptions. The starting mode selector applies only to the component study above. Exact values still use approximate addressing."),
-    ])
     return
 
 

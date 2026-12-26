@@ -1,4 +1,4 @@
-"""Check compact ex80 programs against the standalone C modes."""
+"""Check compact reference calculations against the standalone C modes."""
 
 import json
 import subprocess

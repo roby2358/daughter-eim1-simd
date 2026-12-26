@@ -1,4 +1,4 @@
-"""Check the discrete score ledger against ex80d and the shared histories."""
+"""Check the discrete score ledger and shared-history predictions."""
 import json
 import os
 from pathlib import Path

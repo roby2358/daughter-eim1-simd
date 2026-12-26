@@ -1,4 +1,4 @@
-// Fixed ex80 assignments. Numerical rules are derived from the pinned model.
+// Fixed character partitions. Numerical rules are derived from the pinned model.
 enum { GROUPS = 16, VALUE_RANK = 8, SCORE_RULES = GROUPS * GROUPS * 2 };
 typedef struct {
     double left[V][V], right[V][V];
@@ -80,7 +80,7 @@ static void compile_head(int index, const double *q, const double *key, const do
 static void table_head(int n, int begin, int index, const double *pos) {
     const Exact *e = &tables[index];
     const Means *m = &means[index];
-    // Preserve the original decoder calibration and historical controls.
+    // Only decoder calibration uses fixed exception masks.
     const int legacy = mode == LEGACY || mode == LEGACY_ROUTED;
     const int factored = mode != EXACT && !legacy;
     for (int t = begin; t < n; t++) {

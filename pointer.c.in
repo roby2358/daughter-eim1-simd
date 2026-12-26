@@ -1,4 +1,4 @@
-// Fit ex80's ordered residual rules once, on first use of discrete mode.
+// Fit the ordered residual rules once, on first use of discrete mode.
 // Earlier stages remain selectable so each addition can be measured.
 enum { PAIR_START = 10, CELLS = (V + 1) * (V + 1),
        ROLE_PAIR = 20, ALIGNMENT, ANCHOR, THEME_PAIR, RECENT, FIELDS };

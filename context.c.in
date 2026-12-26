@@ -1,4 +1,4 @@
-// Frozen ex80 calibration IDs. Index V represents a missing predecessor.
+// Decoder calibration only. Index V represents a missing predecessor.
 enum { LENGTH = 64, PAIRS = /*@PAIRS@*/ };
 static const unsigned short samples[][LENGTH] = {
     /*@ROWS@*/

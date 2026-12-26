@@ -1,4 +1,4 @@
-// ex81. These assignments partition the first residual write only.
+// These assignments partition the first residual write only.
 enum { FF_LIMIT = 15, FF_PATHS = 3 };
 static const unsigned char ff_path[D] = { /*@PATHS@*/ };
 static const double rms_ratio = /*@RATIO@*/;
@@ -47,7 +47,7 @@ static void route(Row out, const Routes *p, const Row in) {
     }
 }
 
-// ex83. Interventions run only in the exact diagnostic, at every position.
+// Interventions run only in the exact diagnostic, at every position.
 enum Edit { INTACT, SILENCE, EXPRESSION, RECOGNITION, BOTH };
 static struct {
     enum Edit edit;

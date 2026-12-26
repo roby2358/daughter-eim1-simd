@@ -101,7 +101,7 @@ static void feedforward(int n, int begin, const double *first, const double *sec
     int layer = first == w_layers_1_first;
     int routed = mode == INTERTWINED || mode == DISCRETE || mode == LEGACY_ROUTED;
 #ifdef DAUGHTER_DENSE_REFERENCE
-    routed = 0;  // ex81's external probe supplies its own routes.
+    routed = 0;  // The external probe supplies its own routes.
 #endif
     for (int t = begin; t < n; t++) {
         Row act, result;
