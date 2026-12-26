@@ -195,9 +195,15 @@ static void layers(int n, int begin) {
 }
 
 /*@POINTER@*/
+/*@PROCEDURE@*/
 
 static void forward_range(int n, int begin, int flags) {
     /*@CALIBRATE@*/
+    if (mode == DISCRETE && flags == BOTH_RULES) {
+        for (int t = begin; t < n; t++)
+            append_discrete(t);
+        return;
+    }
     layers(n, begin);
     if (flags)
         prepare_features(n, begin);
@@ -328,6 +334,7 @@ void daughter_ablate(const char *prompt, FILE *out) {
     report(out, "exact", n - 1, ref, 1);
     mode = INTERTWINED;
     for (int flags = 0; flags <= BOTH_RULES; flags++) {
+        mode = flags == BOTH_RULES ? DISCRETE : INTERTWINED;
         forward_range(n, 0, flags);
         report(out, names[flags], n - 1, ref, 1);
     }
@@ -558,4 +565,38 @@ void daughter_descriptors(FILE *out, const char *arg) {
         similarity[best] = -INFINITY;
     }
     fputc('\n', out);
+}
+
+void daughter_ledger(const char *prompt, FILE *out) {
+    int saved = mode, n = encode(prompt, 0);
+    if (!n)
+        return;
+    mode = DISCRETE;
+    forward(n, 0);
+    mode = saved;
+    double final[V];
+    for (int c = 0; c < V; c++)
+        final[c] = exp(lp[n - 1][c]);
+    double *stages[] = {ledger.proposal, ledger.context, ledger.topic, final};
+    for (int i = 0; i < 3; i++)
+        softmax(stages[i], V);
+    int shown[V] = {0};
+    fprintf(out, "+ Discrete | %s\n", repeated_cue(n - 1) ? "learned copy fallback" : "25 copy rules");
+    fputs("+ Char       Proposal    Context      Topic    With copy\n", out);
+    // Each stage's winner followed by any missing members of the final top five.
+    for (int k = 0; k < 8; k++) {
+        double *p = stages[k < 3 ? k : 3];
+        int best = 0;
+        for (int c = 1; c < V; c++)
+            if (p[c] > p[best])
+                best = c;
+        if (!shown[best]) {
+            fprintf(out, "+ %-9s %9.3f%% %9.3f%% %9.3f%% %9.3f%%\n",
+                    display(best), 100 * ledger.proposal[best], 100 * ledger.context[best],
+                    100 * ledger.topic[best], 100 * exp(lp[n - 1][best]));
+            shown[best] = 1;
+        }
+        if (k >= 3)
+            final[best] = -1;
+    }
 }

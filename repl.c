@@ -39,7 +39,7 @@ static const char *random_prompt(void) {
     return prompts[rand() % (sizeof prompts / sizeof prompts[0])];
 }
 
-enum Action { GENERATE, COMPARE, INSPECT, ABLATE, FF, SWAP };
+enum Action { GENERATE, COMPARE, INSPECT, LEDGER, ABLATE, FF, SWAP };
 
 static void run_prompt(const char *prompt, enum Action action) {
     if (*prompt == '~')
@@ -51,7 +51,7 @@ static void run_prompt(const char *prompt, enum Action action) {
     strcpy(text + 1, prompt);
     static void (*const report[])(const char *, FILE *) = {
         [COMPARE] = daughter_compare, [INSPECT] = daughter_inspect, [ABLATE] = daughter_ablate,
-        [FF] = daughter_ff, [SWAP] = daughter_swap
+        [LEDGER] = daughter_ledger, [FF] = daughter_ff, [SWAP] = daughter_swap
     };
     if (action == GENERATE) {
         fputs(prompt, stdout);
@@ -170,6 +170,7 @@ int main(int argc, char **argv) {
             puts("+ /ff PROMPT   Compare exact and discrete feed-forward activations");
             puts("+ /unit LAYER UNIT PROMPT   Inspect a neuron and its output neighbors");
             puts("+ /swap PROMPT   Exchange recognition and expression for L1 units 58 and 123");
+            puts("+ /ledger PROMPT    Trace discrete candidate probabilities");
             puts("+ /inspect PROMPT   Show discrete clause and theme rules");
             puts("+ /ablate PROMPT   Isolate pointer and decoder changes");
             puts("+ /compare PROMPT   Compare next-character choices");
@@ -203,6 +204,10 @@ int main(int argc, char **argv) {
         }
         if (!strncmp(line, "/swap ", 6)) {
             run_prompt(line + 6, SWAP);
+            continue;
+        }
+        if (!strncmp(line, "/ledger ", 8)) {
+            run_prompt(line + 8, LEDGER);
             continue;
         }
         if (!strncmp(line, "/inspect ", 9)) {

@@ -91,6 +91,7 @@ and retains the neural copy pointer. Both feed-forward networks use
 /groups
 /descriptors 琴
 /descriptors 26
+/ledger 我愛你，你愛
 /inspect 春風吹過山，秋雨
 /inspect 春風吹過山，秋雨落在
 /compare 夢裏我還有多
@@ -105,6 +106,12 @@ descriptor and the six closest other characters by descriptor cosine.
 including 琴, 弦 and 歌. These overlapping features differ from the
 16 mutually exclusive attention groups. The [thematic probes](INTERTWINER.md#does-the-projection-preserve-a-theme)
 measure how changes in those features affect predictions.
+
+Try `/ledger 我愛你，你愛` to see how discrete mode scores each candidate.
+The first block favors 你, the second shifts the lead to 我, and copying
+returns 你 to first place. The [candidate scores](DISCRETE.md#follow-the-candidate-scores)
+come from the same C procedure used for generation. The command leaves
+your current mode unchanged.
 
 After 秋雨 the next slot is 3. The first example marks 吹 as a match.
 After 秋雨落在 the next slot is 5. The second example marks 春 as an

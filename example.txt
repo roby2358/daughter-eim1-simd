@@ -1,4 +1,5 @@
 /help
+/ledger 我愛你，你愛
 /descriptors 琴
 /descriptors 26
 /inspect 月月月

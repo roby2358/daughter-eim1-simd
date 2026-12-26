@@ -88,16 +88,27 @@ static void intertwined_attention(int n, int begin) {
             for (int i = 0; i < AUG; i++) {
                 prev[i] = signed_sum(&r->prev[i], compact[t]);
                 curr[i] = signed_sum(&r->curr[i], compact[t]);
-                if (i < RANK)
+                if (mode != DISCRETE && i < RANK)
                     writes[index][t][i] = signed_sum(&r->value[i], compact[t]);
             }
             for (int j = 0; j <= t; j++)
                 a[j] = compact_dot(curr, compact[j]) + r->position[t*T+j]
                      + (j ? compact_dot(prev, compact[j-1]) : 0);
             softmax(a, t+1);
-            for (int j = 0; j <= t; j++)
+            if (mode == DISCRETE) {
+                // ex80d: W(sum a[j] z[j]) = sum a[j] W(z[j]).
+                // Only the history records are needed, including coordinate 64.
+                Compact evidence = {0};
+                for (int j = 0; j <= t; j++)
+                    for (int i = 0; i < AUG; i++)
+                        evidence[i] += a[j] * compact[j][i];
                 for (int i = 0; i < RANK; i++)
-                    sum[i] += a[j] * writes[index][j][i];
+                    sum[i] += signed_sum(&r->value[i], evidence);
+            } else {
+                for (int j = 0; j <= t; j++)
+                    for (int i = 0; i < RANK; i++)
+                        sum[i] += a[j] * writes[index][j][i];
+            }
         }
         memcpy(add[t], restore, sizeof(Row));
         for (int i = 0; i < RANK; i++)

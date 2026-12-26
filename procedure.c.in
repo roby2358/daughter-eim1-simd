@@ -1,0 +1,49 @@
+// ex80d. One row per stage of the last character, in vocabulary coordinates.
+// The first three rows are logits. The final column comes from lp[t].
+typedef struct {
+    double proposal[V], context[V], topic[V];
+} Ledger;
+static Ledger ledger;
+
+// Combine copy occurrences by character, then normalize the V candidates.
+// One shared shift preserves the relative scale of vocabulary and copy scores.
+static void combine_candidates(int t) {
+    double scores[T], copied[V] = {0}, peak = -INFINITY;
+    discrete_scores(scores, t, w_position_2);
+    for (int c = 0; c < V; c++)
+        peak = fmax(peak, ledger.topic[c]);
+    for (int j = 0; j <= t; j++)
+        peak = fmax(peak, scores[j]);
+    double total = 0, copy = 0;
+    for (int j = 0; j <= t; j++) {
+        double mass = exp(scores[j] - peak);
+        copied[ids[j]] += mass;
+        copy += mass;
+    }
+    for (int c = 0; c < V; c++) {
+        lp[t][c] = exp(ledger.topic[c] - peak) + copied[c];
+        total += lp[t][c];
+    }
+    copy_mass = copy / total;
+    for (int c = 0; c < V; c++)
+        lp[t][c] = log(lp[t][c] / total);
+}
+
+static void append_discrete(int t) {
+    Row proposal, change;
+    prepare_features(t + 1, t);
+    first_layer(t + 1, t);
+    normalize(proposal, x[t]);
+    intertwined_attention(t + 1, t);
+    feedforward(t + 1, t, w_layers_1_first, w_layers_1_second);
+    normalize(h[t], x[t]);
+    for (int i = 0; i < D; i++)
+        change[i] = h[t][i] - proposal[i];
+    for (int c = 0; c < V; c++) {
+        ledger.proposal[c] = dot(readout[c], proposal) + w_bias[t * V + c];
+        ledger.context[c] = ledger.proposal[c] + dot(readout[c], change);
+    }
+    memcpy(ledger.topic, ledger.context, sizeof ledger.topic);
+    apply_theme(ledger.topic, t);
+    combine_candidates(t);
+}

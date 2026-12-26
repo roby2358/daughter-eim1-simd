@@ -14,3 +14,4 @@ void daughter_ff(const char *prompt, FILE *out);
 void daughter_unit(const char *prompt, FILE *out, int layer, int unit);
 void daughter_swap(const char *prompt, FILE *out);
 void daughter_descriptors(FILE *out, const char *arg);
+void daughter_ledger(const char *prompt, FILE *out);

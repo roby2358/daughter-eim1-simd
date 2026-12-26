@@ -217,6 +217,7 @@ def main():
     template = template.replace("/*@FEEDFORWARD@*/", kernels)
     template = template.replace("/*@CONTEXT@*/", Path("context.c.in").read_text())
     template = template.replace("/*@POINTER@*/", Path("pointer.c.in").read_text())
+    template = template.replace("/*@PROCEDURE@*/", Path("procedure.c.in").read_text())
     projection = json.loads(Path("projection.json").read_text())
     basis = projection["basis"] + [projection["offset"]]
     if len(basis) != 65 or any(len(row) != 128 for row in basis + [projection["restore"]]):

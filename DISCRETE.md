@@ -14,6 +14,49 @@ still use floating-point arithmetic.
 
 [Matrix map](#what-each-matrix-maps-from-and-to) · [Layer 0](#layer-0--two-heads-reading-characters) · [Layer 1](#layer-1--two-heads-reading-projected-states)
 
+## Follow the candidate scores
+
+In `just repl`, enter `/ledger 我愛你，你愛` (“I love you, you love …”).
+This runs the discrete generator for the prefix and shows the winner at
+each stage and the final top five. It preserves the selected generation
+mode. Two candidates trade places twice.
+
+| Character | Proposal | Context | Topic | With copy |
+|---|---:|---:|---:|---:|
+| 你 (you) | 39.788% | 33.469% | 33.917% | 42.512% |
+| 我 (me) | 25.334% | 43.660% | 43.667% | 37.690% |
+
+[procedure.c.in](procedure.c.in) handles one new character at a time.
+The first three columns show vocabulary scores normalized separately
+for display. The final column is the actual next-character distribution
+before sampling temperature and unknown-character exclusion.
+
+1. **Proposal.** The first block reads the history, including the newest
+   character. Apply the vocabulary readout R and position bias b to its
+   normalized state u. This gives Ru + b.
+2. **Context.** The second block reads projected history. For its normalized
+   output v, add R(v − u) to the proposal. The result is Rv + b. The
+   second block uses the first block's state. It never consumes a sampled
+   proposal or its probabilities.
+3. **Topic.** Apply the calibrated correction chosen by the last eight
+   positions. This column isolates one group bias. Other computations
+   also depend on semantic descriptors.
+4. **With copy.** Score each previous occurrence, combine occurrences by
+   character, add vocabulary mass and normalize. Try `/ledger 月月月`
+   to see the learned fallback.
+
+The rearrangement follows ex80d. It retains matrix arithmetic and
+attention. It exposes what each stage contributes to the distribution
+without assigning a human meaning to every learned coordinate.
+
+The procedural version matched the previous discrete executable at all
+15,564 tested positions, including the two shared comparison panels,
+repetition and window rollover. The maximum total variation between
+their distributions was 2.33 × 10⁻¹⁵. To repeat the distribution check,
+set `DAUGHTER_REFERENCE` to the path of a saved pre-port executable
+when running `just test`. The cached winner and ledger checks run
+without that executable.
+
 ## Follow one prediction
 
 Run `just repl` and enter
@@ -188,8 +231,11 @@ causal softmax. At the start marker only the current score contributes.
 
 The second head uses the same projected inputs with its own score maps,
 `position.1` and value map. Both heads can read the entire visible
-window. Each produces a weighted sum of 64-coordinate values. The C
-program adds the sums, projects back to 128 coordinates and restores
+window. In discrete mode each head averages the 65-coordinate history
+records first, including their affine coordinate. It applies the signed
+linear value map once to that average. Linearity gives the same result
+as averaging the individual writes, up to floating-point rounding.
+The program adds the two 64-coordinate writes, projects back to 128 coordinates and restores
 the mean write outside the projection once.
 
 Only decoder calibration still uses the older three-character lookup.
@@ -249,17 +295,18 @@ four attention heads' individual weights.
 
 ## How the next character wins
 
-`predict` normalizes the second feed-forward output and scores all 384
-characters with the original readout vectors and bias. In discrete mode,
+`append_discrete` scores all 384 characters with the original readout
+vectors and bias in the proposal and context steps above. In discrete mode,
 the last eight positions also vote for one of the 16 **uniform** groups,
 with weights from eight down to one. Delimiters, spaces and unknown
 characters abstain. The winning group selects a vector of 384 corrections
 estimated from the difference between exact and legacy lookup vocabulary
 scores. With no votes, the correction is zero.
 
-The program runs **one softmax** over the vocabulary scores and the
-pointer scores together. Every position containing the same character
-contributes its copy probability to that character's vocabulary probability.
+`combine_candidates` subtracts a shared maximum from both sets of scores
+before exponentiation. It sums copy masses by character and normalizes
+the combined masses once. This is equivalent to a joint softmax followed
+by summing probabilities for identical characters.
 A character can therefore win without being the highest-scoring copy source.
 
 ## Check each substitution
@@ -405,7 +452,8 @@ through the residual connection.
 | `pointer.q × h` | Final normalized state, 128 | Copy query, 128 | Calibration and repeated runs |
 | `pointer.k × h` | Final normalized state, 128 | Copy key, 128, later combined across adjacent positions | Calibration and repeated runs |
 | `Qcopy × split(Kcopy)ᵀ / √128` | Copy queries and split keys | One score per query and visible source | Calibration and repeated runs |
-| `readout × h` | Final normalized state, 128 | 384 vocabulary scores before bias | Every prediction |
+| `readout × h` | Final normalized state, 128 | 384 vocabulary scores before bias | Other modes |
+| `readout × u`, `readout × (v − u)` | Normalized first state and change, each 128 | 384 proposal scores before bias and 384 adjustments | Discrete |
 | `readout × mean_error[g]` | A group's 128-coordinate state correction | 384 vocabulary corrections | Calibration, then lookup by recent group |
 
 Here `readout` stacks the 384 character vectors as rows. For group *g*,

@@ -90,7 +90,10 @@ and applies the scale. Rounding these maps introduces a second source
 of error beyond projection. The first two maps produce vectors that
 are dotted with h at the respective source positions. Source zero
 omits the preceding term. Each head adds its original positional bias,
-applies causal softmax and mixes the projected writes.
+applies causal softmax and mixes the projected writes. In discrete mode
+the program averages the 65-coordinate records with these weights and
+then applies the linear write map. Intertwined mode projects each record
+before averaging. Both orders implement the same linear combination.
 
 Finally the program sums both heads into a single 64-coordinate write w.
 With m the mean original write, it adds
