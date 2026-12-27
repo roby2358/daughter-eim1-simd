@@ -14,3 +14,7 @@ Use `just cc-projection` to refit the second-layer projection.
 Use `just cc-pointer` to refit the paired copy maps, then `just build` to embed them.
 
 Use `just cc-axes` to replay single-direction deletions on the second shared sample and refresh axes.json.
+
+Use `just cc-structure` with NumPy to audit exact character equivalence, matrix
+ranks and feed-forward bounds. After each procedural change run `just cc-verify`
+with the test dependencies to check checkpoint agreement and layer states.

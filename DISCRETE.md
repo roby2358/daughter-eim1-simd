@@ -345,6 +345,11 @@ embed[c]   = input.word[:, c]  + input.meaning  × descriptors[:, c]
 readout[c] = output.word[:, c] + output.meaning × descriptors[:, c]
 ```
 
+The [exact decoder](README.md#which-operations-can-share-work) shares
+descriptor votes across 378 distinct lists. Discrete uses the expanded
+readout above. All positions share the same vocabulary bias in this
+checkpoint, though attention scores still depend on position.
+
 The three 128 × 384 arrays indexed by *c* supply columns by lookup.
 The two `.meaning` matrices do the multiplication.
 [A descriptor probe](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80a)

@@ -56,3 +56,9 @@ cc-pointer:
 
 cc-axes: build
     python3 audit_axes.py
+
+cc-structure: transpile
+    OPENBLAS_NUM_THREADS=1 python3 inspect_exact.py
+
+cc-verify: build
+    PYTHONPATH="build:test${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest test_exact test_stages test_simulations

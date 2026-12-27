@@ -1,21 +1,26 @@
 // One causal position at a time. The two histories must stay separate:
 // ordinary heads read states before layer 1, the pointer reads final states.
 typedef struct {
-    Row previous[D], current[D];
+    const double *query, *key;
 } Relation;
 typedef struct {
     Row recognize[D], express[D];
     Row strength;
 } Directions;
+typedef struct { unsigned char coordinate; double delta; } Property;
 /*@EXACT_MAPS@*/
 static Row context_history[T];  // h holds the final normalized states.
 
 static void retrieve(double *scores, int t, const Relation *relation,
                      const Row *history, const double *position) {
-    Row prev, curr;
-    for (int i = 0; i < D; i++) {
-        prev[i] = dot(relation->previous[i], history[t]);
-        curr[i] = dot(relation->current[i], history[t]);
+    // Each half contains 64 rank-one terms. Use all of them and reuse
+    // the original factors instead of materializing two 128-square maps.
+    Row prev = {0}, curr = {0};
+    for (int k = 0; k < D; k++) {
+        double strength = dot(relation->query + k * D, history[t]);
+        double *target = k < D / 2 ? prev : curr;
+        for (int i = 0; i < D; i++)
+            target[i] += strength * relation->key[k * D + i];
     }
     for (int j = 0; j <= t; j++) {
         double match = dot(curr, history[j]);
@@ -25,26 +30,29 @@ static void retrieve(double *scores, int t, const Relation *relation,
     }
 }
 
-// A positive condition contributes its learned consequence to the state.
-static void consequences(int t, int layer, const double *conditions, const double *effects) {
-    Row state, change = {0};
-    double *active = last_activation[layer];
-    normalize(state, x[t]);
-    for (int k = 0; k < D; k++)
-        active[k] = fmax(0, dot(state, conditions + k * D));
-    if (layer && swap_probe.edit)
-        edit_activation(active);
-    for (int k = 0; k < D; k++) {
-        if (!active[k])
-            continue;
-        for (int i = 0; i < D; i++)
-            change[i] += active[k] * effects[i * D + k];
+// Cauchy-Schwarz bounds the last eight terms. Leave near-zero cases
+// to the full calculation. RMS normalization keeps ||state|| <= sqrt(D).
+static double condition(const Row state, const double *weights,
+                        double remaining, double weight_norm) {
+    const int n = D - TAIL;
+    double partial = dot_n(state, weights, n);
+    if (partial + remaining * weight_norm < -1e-10) {
+#ifdef VERIFY_SKIP
+        VERIFY_SKIP(state, weights);
+#endif
+        return 0;
     }
-    if (layer && swap_probe.edit)
-        edit_write(change, active, effects);
-    for (int i = 0; i < D; i++)
-        x[t][i] += change[i];
+    return fmax(0, partial + dot_n(state + n, weights + n, TAIL));
 }
+
+// The transpiler emits one condition and conditional write per neuron.
+// Keep the reads together so /swap can exchange activations before any write.
+static void contribute(Row change, double strength, const double *column) {
+    for (int i = 0; i < D; i++)
+        change[i] += strength * column[i * D];
+}
+
+/*@NEURONS@*/
 
 static void recall(int t, const Relation *relation, const Directions *map,
                    const double *position) {
@@ -67,13 +75,18 @@ static void candidates(int t, double *votes) {
     for (int i = 0; i < D; i++)
         for (int k = 0; k < D; k++)
             description[k] += state[i] * w_output_meaning[i * D + k];
+    double common = dot(description, defaults), meaning[PROPERTY_GROUPS];
+    for (int group = 0; group < PROPERTY_GROUPS; group++) {
+        meaning[group] = common;
+        for (int j = starts[group]; j < starts[group + 1]; j++)
+            meaning[group] += description[properties[j].coordinate] * properties[j].delta;
+    }
+    // Only descriptor votes are interchangeable. Preserve each identity and copy vote.
     for (int c = 0; c < V; c++) {
-        double identity = 0, meaning = 0;
-        for (int k = 0; k < D; k++) {
+        double identity = 0;
+        for (int k = 0; k < D; k++)
             identity += state[k] * w_output_word[k * V + c];
-            meaning += description[k] * w_descriptors[k * V + c];
-        }
-        votes[c] = identity + meaning + w_bias[t * V + c];
+        votes[c] = identity + meaning[membership[c]] + w_bias[c];
     }
     retrieve(votes + V, t, &copy_relation, h, w_position_2);
 }
@@ -90,7 +103,7 @@ static void append_exact(int t) {
     for (int i = 0; i < D; i++)
         x[t][i] += add[t][i];
     EXACT_CAPTURE(x[t], D);
-    consequences(t, 0, w_layers_0_first, w_layers_0_second);
+    consequences_0(t);
     EXACT_CAPTURE(x[t], D);
     normalize(context_history[t], x[t]);
 
@@ -101,7 +114,7 @@ static void append_exact(int t) {
     for (int i = 0; i < D; i++)
         x[t][i] += add[t][i];
     EXACT_CAPTURE(x[t], D);
-    consequences(t, 1, w_layers_1_first, w_layers_1_second);
+    consequences_1(t);
     EXACT_CAPTURE(x[t], D);
     normalize(h[t], x[t]);
 

@@ -164,8 +164,8 @@ per second-layer head. Its numbers still come from the checkpoint.
    the singular value and add it along the paired left singular vector.
    The second feed-forward stage then applies its active conditions.
 5. **Let characters and copy positions compete.** Each vocabulary score
-   adds a character identity match, a descriptor match and a position
-   bias. The pointer evaluates its own two relations on final states.
+   adds a character identity match, a descriptor match and a fixed
+   character bias. The pointer evaluates its own two relations on final states.
    One softmax covers both sets of votes. Add every copy vote to the
    character at that position, including repeated occurrences.
 
@@ -173,6 +173,41 @@ The [ex80l study](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80l
 explores truncation. This path uses the full algebraic factorization.
 Reordering floating-point operations can change the last few digits.
 The singular directions have no assigned linguistic labels.
+
+### Which operations can share work?
+
+Run `just cc-structure` with NumPy installed to inspect the pinned
+checkpoint. Run `just cc-verify` with the test dependencies to compare
+the procedural path against PyTorch.
+
+**Descriptor votes.** All 49,152 descriptor entries are nonzero. The
+transpiler picks the most frequent value of each coordinate as a common
+description and stores 13,233 differences across 378 distinct lists.
+At each step the decoder scores the common description once, then adds
+the contributions of each list. The build checks that adding the
+differences back reproduces every original coordinate exactly.
+
+Three groups share complete descriptor lists. 裏 and 裡 share one.
+The start marker, 。, newline, ？ and ！ share a second. The Chinese
+comma and space share a third. Identity, bias and copy votes remain
+separate. All 384 characters have distinct first-layer value writes and
+split-key attention profiles in each head.
+
+**Bias and position.** All 128 rows of the vocabulary bias are identical.
+The transpiler checks this equality and the exact decoder reads a single
+row. The two ordinary attention heads and the pointer still use position
+information. Each of the six split relations in the second layer and
+pointer uses all 64 original paired directions. This avoids storing six
+additional dense 128 × 128 matrices.
+
+**Conditional writes.** The transpiler emits a condition and a guarded
+write for each of 256 neurons. After 120 coordinates the partial sum plus
+the product of the two remaining vector norms bounds the full dot product
+from above by Cauchy–Schwarz. If that bound is below −1e−10, the ReLU
+output is zero and the last eight products can be skipped. The test
+binary independently finishes every skipped dot product in the stage
+test. All 62,178 early exits in that test produced zero after ReLU.
+All vocabulary and copy candidates still enter the joint softmax.
 
 ## Inspect recognition and expression
 
@@ -358,9 +393,9 @@ all 384 characters at every position in each set.
 
 | Input | Positions | Different winners | Maximum absolute log probability error |
 |---|---:|---:|---:|
-| Shared poems | 12,288 | 0 | 1.60 × 10⁻¹⁴ |
-| Balanced control | 3,072 | 0 | 1.15 × 10⁻¹⁴ |
-| Edge cases and window shifts | 803 | 0 | 8.88 × 10⁻¹⁵ |
+| Shared poems | 12,288 | 0 | 1.78 × 10⁻¹⁴ |
+| Balanced control | 3,072 | 0 | 1.07 × 10⁻¹⁴ |
+| Edge cases and window shifts | 803 | 0 | 1.24 × 10⁻¹⁴ |
 
 ## Implementation and tests
 

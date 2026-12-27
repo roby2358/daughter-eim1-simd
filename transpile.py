@@ -203,34 +203,100 @@ def rules():
     return Path("rules.c.in").read_text().replace("/*@GROUPS@*/", "\n".join(lines))
 
 
-def exact_maps(checkpoint):
-    """Compile full split-key relations and retain every value direction."""
+def tensors(checkpoint):
     import numpy as np
 
     offset = 8 + int.from_bytes(checkpoint[:8], "little")
     header = json.loads(checkpoint[8:offset])
 
-    def tensor(name):
-        start, end = header[name]["data_offsets"]
+    result = {}
+    for name, item in header.items():
+        if name == "__metadata__":
+            continue
+        start, end = item["data_offsets"]
         data = checkpoint[offset + start:offset + end]
-        return np.frombuffer(data, dtype="<f4").astype(np.float64).reshape(128, 128)
+        result[name] = np.frombuffer(data, dtype="<f4").astype(np.float64).reshape(item["shape"])
+    return result
+
+
+def properties(desc):
+    """One shared default per coordinate, plus each character's departures."""
+    import numpy as np
+
+    def modal(row):
+        values, counts = np.unique(row, return_counts=True)
+        return values[counts.argmax()]
+
+    default = np.array([modal(row) for row in desc])
+    unique, groups = np.unique(desc.T, axis=0, return_inverse=True)
+    changes = unique - default
+    if not np.array_equal(default + changes[groups.ravel()], desc.T):
+        raise ValueError("Descriptor differences must reconstruct exactly")
+    yield f"enum {{ PROPERTY_GROUPS = {len(unique)} }};"
+    yield "static const int membership[V] = {" + ", ".join(map(str, groups.ravel())) + "};"
+    yield "static const Row defaults = {" + ", ".join(x.hex() for x in default) + "};"
+    yield "static const Property properties[] = {"
+    starts = [0]
+    for row in changes:
+        for i in np.flatnonzero(row):
+            yield f"    {{{i}, {row[i].hex()}}},"
+        starts.append(starts[-1] + np.count_nonzero(row))
+    yield "};"
+    yield "static const int starts[] = {" + ", ".join(map(str, starts)) + "};"
+
+
+def neurons():
+    """Emit fixed condition and consequence addresses for each learned unit."""
+    for layer in range(2):
+        yield f"static void consequences_{layer}(int t) {{"
+        yield "    Row state, change = {0};"
+        yield f"    double *active = last_activation[{layer}];"
+        yield "    normalize(state, x[t]);"
+        yield "    const double *tail = state + D - TAIL;"
+        yield "    double remaining = sqrt(dot_n(tail, tail, TAIL));"
+        for k in range(128):
+            yield (f"    active[{k}] = condition(state, w_layers_{layer}_first + {k} * D,"
+                   f" remaining, tail_norm[{layer}][{k}]);")
+        if layer:
+            yield "    if (swap_probe.edit) edit_activation(active);"
+        for k in range(128):
+            yield (f"    if (active[{k}] > 0) contribute(change, active[{k}],"
+                   f" w_layers_{layer}_second + {k});")
+        if layer:
+            yield "    if (swap_probe.edit) edit_write(change, active, w_layers_1_second);"
+        yield "    for (int i = 0; i < D; i++) x[t][i] += change[i];"
+        yield "}"
+
+
+def exact_maps(checkpoint):
+    """Compile full split-key relations and retain every value direction."""
+    import numpy as np
 
     def literals(a):
         if a.ndim == 1:
             return "{" + ", ".join(x.hex() for x in a) + "}"
         return "{\n" + ",\n".join(map(literals, a)) + "}"
 
+    w = tensors(checkpoint)
+    if not np.all(w["bias"] == w["bias"][0]):
+        raise ValueError("Exact mode requires a position-independent vocabulary bias")
+    yield from properties(w["descriptors"])
+    yield "enum { TAIL = 8 };"
+    yield "static const Row tail_norm[2] = {"
+    for layer in range(2):
+        conditions = w[f"layers.{layer}.first"]
+        yield literals(np.linalg.norm(conditions[:, -8:], axis=1)) + ","
+    yield "};"
+
     def relation(prefix, name):
-        q, k = tensor(prefix + ".q"), tensor(prefix + ".k")
-        # Stored as key-coordinate rows, acting on the current query state.
-        previous = k[:64].T @ q[:64]
-        current = k[64:].T @ q[64:]
-        return f"static const Relation {name} = {{{literals(previous)}, {literals(current)}}};"
+        # Each half is a sum of exactly D/2 paired directions.
+        q, k = symbol(prefix + ".q"), symbol(prefix + ".k")
+        return f"static const Relation {name} = {{{q}, {k}}};"
 
     for i in range(2):
         prefix = f"layers.1.heads.{i}"
         yield relation(prefix, f"relation_{i}")
-        op = tensor(prefix + ".o") @ tensor(prefix + ".v")
+        op = w[prefix + ".o"] @ w[prefix + ".v"]
         u, s, vt = np.linalg.svd(op)
         if not np.allclose((u * s) @ vt, op, rtol=0, atol=1e-12):
             raise ValueError(f"Value reconstruction failed for {prefix}")
@@ -257,6 +323,7 @@ def main():
     template = template.replace("/*@PROCEDURE@*/", Path("procedure.c.in").read_text())
     template = template.replace("/*@AXES@*/", Path("axes.c.in").read_text())
     exact = Path("exact.c.in").read_text()
+    exact = exact.replace("/*@NEURONS@*/", "\n".join(neurons()))
     template = template.replace("/*@EXACT@*/", exact.replace(
         "/*@EXACT_MAPS@*/", "\n".join(exact_maps(checkpoint))))
     projection = json.loads(Path("projection.json").read_text())
