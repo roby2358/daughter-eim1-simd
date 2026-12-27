@@ -1,4 +1,6 @@
 /help
+/remainder 月音。我也
+/restore 8 月音。我也
 /axes 你唱我也
 /ledger 我愛你，你愛
 /sound 君同與，年

@@ -350,6 +350,11 @@ def main():
     reduced = reduced.replace("/*@BASIS@*/", ",\n".join("{" + literals(row) + "}" for row in basis))
     reduced = reduced.replace("/*@RESTORE@*/", literals(projection["restore"]))
     template = template.replace("/*@REDUCED@*/", reduced)
+    axes = projection["discarded"]
+    if len(axes) != 64 or any(len(row) != 128 for row in axes):
+        raise ValueError("Expected 64 omitted directions of width 128")
+    template += "\n" + Path("remainder.c.in").read_text().replace(
+        "/*@OMITTED@*/", ",\n".join("{" + literals(row) + "}" for row in axes))
     rows = [
         list(map(int, line.split()))
         for line in Path("calibration.txt").read_text().splitlines()

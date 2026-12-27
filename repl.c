@@ -66,6 +66,13 @@ static void run_prompt(const char *prompt, enum Action action) {
     free(text);
 }
 
+// Reuse the space preceding the prompt for the start marker.
+static void run_remainder(char *separator, int count) {
+    *separator = '~';
+    const char *prompt = separator[1] == '~' ? separator + 1 : separator;
+    daughter_remainder(prompt, stdout, count);
+}
+
 static void run_unit(char *args) {
     char *tail;
     long layer = strtol(args, &tail, 10);
@@ -134,6 +141,11 @@ int main(int argc, char **argv) {
         run_prompt(argv[2], !strcmp(argv[1], "--compare") ? COMPARE : ABLATE);
         return 0;
     }
+    if (argc >= 3 && !strcmp(argv[1], "--write-rows")) {
+        for (int i = 2; i < argc; i++)
+            daughter_write_rows(argv[i], stdout);
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "--axis-rows")) {
         for (int i = 2; i < argc; i++)
             daughter_axes(argv[i], stdout, 1);
@@ -184,6 +196,8 @@ int main(int argc, char **argv) {
             puts("+ /axes PROMPT      Remove each intertwined pointer direction");
             puts("+ /inspect PROMPT   Show discrete clause and theme rules");
             puts("+ /ablate PROMPT   Isolate pointer and decoder changes");
+            puts("+ /remainder PROMPT   Decompose second attention write error");
+            puts("+ /restore N PROMPT   Restore 1-64 discarded directions by write energy");
             puts("+ /compare PROMPT   Compare next-character choices");
             puts("+ /descriptors CHAR|ROW   Descriptor memberships, nearest neighbors or a row");
             puts("+ /groups   First-layer groups   /groups uniform   Recent-context groups");
@@ -239,6 +253,20 @@ int main(int argc, char **argv) {
         }
         if (!strncmp(line, "/ablate ", 8)) {
             run_prompt(line + 8, ABLATE);
+            continue;
+        }
+        if (!strncmp(line, "/remainder ", 11) && line[11]) {
+            run_remainder(line + 10, 0);
+            continue;
+        }
+        if (!strncmp(line, "/restore ", 9)) {
+            char *tail;
+            long count = strtol(line + 9, &tail, 10);
+            if (count < 1 || count > 64 || *tail != ' ' || !tail[1]) {
+                puts("+ Usage /restore N PROMPT (1-64)");
+                continue;
+            }
+            run_remainder(tail, (int)count);
             continue;
         }
         if (!strncmp(line, "/compare ", 9)) {

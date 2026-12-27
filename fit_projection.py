@@ -1,4 +1,4 @@
-"""Reproduce the frozen state basis and two calibration offsets."""
+"""Reproduce the joint state/write basis and two calibration offsets."""
 
 import json
 from pathlib import Path
@@ -23,13 +23,30 @@ def fit(m, ids):
         base
         + (rms_norm(base) @ m.W["layers.0.first"].T).relu() @ m.W["layers.0.second"].T
     )
-    mean = attention(m, x, 1).mean((0, 1))
+    writes = attention(m, x, 1).flatten(0, 1)
+    mean = writes.mean(0)
     rows = x.flatten(0, 1)
     mu = rows.mean(0)
     cov = (rows - mu).T @ (rows - mu) / len(rows)
-    u = torch.linalg.eigh(cov)[1].flip(1)[:, :64]
+    wcov = (writes - mean).T @ (writes - mean) / len(writes)
+    joint = cov / cov.trace() + wcov / wcov.trace()
+    axes = torch.linalg.eigh(joint)[1].flip(1)
+    u, missing = axes[:, :64], axes[:, 64:]
+    state = torch.diag(missing.T @ cov @ missing)
+    energy = torch.diag(missing.T @ wcov @ missing)
+    order = energy.argsort(descending=True)
+
+    def captured(matrix):
+        return (torch.trace(u.T @ matrix @ u) / matrix.trace()).item()
+
     return dict(
         basis=u.T.tolist(),
+        discarded=missing[:, order].T.tolist(),
+        joint_axis=(order + 65).tolist(),
+        state_variance=state[order].tolist(),
+        write_energy=energy[order].tolist(),
+        state_capture=captured(cov),
+        write_capture=captured(wcov),
         offset=(mu - mu @ u @ u.T).tolist(),
         restore=(mean - mean @ u @ u.T).tolist(),
     )

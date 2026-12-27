@@ -18,3 +18,5 @@ void daughter_sound(const char *prompt, FILE *out);
 void daughter_ledger(const char *prompt, FILE *out);
 void daughter_axes(const char *prompt, FILE *out, int batch);
 void daughter_relay(const char *prompt, FILE *out);
+void daughter_remainder(const char *prompt, FILE *out, int count);
+void daughter_write_rows(const char *prompt, FILE *out);

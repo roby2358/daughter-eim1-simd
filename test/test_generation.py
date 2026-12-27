@@ -77,4 +77,4 @@ class Generation(unittest.TestCase):
         # Intertwined uses 24 directions. The discrete fallback still
         # uses the full pointer, with and without decoder correction.
         mass = [float(row.split("copy")[1].split("%")[0]) for row in rows]
-        self.assertEqual(mass, [18.04, 16.87, 16.80, 18.73, 16.56, 18.46])
+        self.assertEqual(mass, [18.04, 18.65, 18.63, 20.80, 18.28, 20.42])

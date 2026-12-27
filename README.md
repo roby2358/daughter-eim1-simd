@@ -12,14 +12,15 @@ the next Chinese character. One executable provides four modes.
 |---|---|---:|
 | `exact` | Full-precision [procedural reconstruction](#how-exact-works) with every value direction | 100.00% |
 | `corrected` | Exact recent reads, 16 character groups and rank-eight value corrections for older positions | 95.78% |
-| `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention, signed feed-forward routes and a rank-24 pointer | 94.02% |
-| `discrete` | Compiled FF0 evidence, rule-based copy locations, rank-24 copy share and vocabulary correction | 89.17% |
+| `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention, signed feed-forward routes and a rank-24 pointer | 95.03% |
+| `discrete` | Compiled FF0 evidence, rule-based copy locations, rank-24 copy share and vocabulary correction | 90.05% |
 
 Agreement counts matching top choices on [12,288 shared prefixes](#rebuild-the-comparison).
 All modes retain learned weights. The [discrete walkthrough](DISCRETE.md)
 traces a prediction from character groups to candidate probabilities.
 [The intertwiner](INTERTWINER.md) explains the projection used by the
-two reduced modes.
+two reduced modes. [Experiment 99](experiments/ex99.md) follows a single
+changed character through the projection and back into the poem.
 
 ## Why C?
 
@@ -92,7 +93,9 @@ every differing character and outlines the first difference. See
 [Rebuild the comparison](#rebuild-the-comparison) for the measurements.
 
 The visible-length slider shows which first-layer reads stay exact
-as a prefix grows.
+as a prefix grows. The discarded-direction plot compares state
+variance and write energy with the effect of restoring one direction
+at a time on the final decision of each shared poem prefix.
 
 ## Inspect a prediction
 
@@ -110,6 +113,8 @@ Run `just repl` and try these commands.
 /descriptors 琴
 /descriptors 26
 /ledger 我愛你，你愛
+/remainder 月音。我也
+/restore 8 月音。我也
 /inspect 春風吹過山，秋雨
 /inspect 春風吹過山，秋雨落在
 /compare 夢裏我還有多
@@ -127,7 +132,7 @@ measure how changes in those features affect predictions.
 
 Try `/ledger 我愛你，你愛` to see how discrete mode scores each candidate.
 The first block favors 你, the second shifts the lead to 我, and copying
-returns 你 to first place. The [candidate scores](DISCRETE.md#follow-the-candidate-scores)
+narrows the gap while 我 stays ahead. The [candidate scores](DISCRETE.md#follow-the-candidate-scores)
 come from the same C procedure used for generation. The command leaves
 your current mode unchanged.
 
@@ -393,6 +398,31 @@ All modes use residual additions and positional biases. Intertwined uses
 signed routes for all four feed-forward products. Discrete compiles FF0
 recognition into evidence tables and retains signed routes for the other three.
 
+### What did the second attention layer lose?
+
+Try `/remainder 月音。我也` and `/restore 8 月音。我也`. Both use exact incoming
+states and exact earlier copy history. They replace only the last
+second-layer attention write and recompute the exact downstream steps.
+Your generation mode stays unchanged.
+
+- `/remainder PROMPT` reports the lengths of the discarded write, the
+  discrepancy inside the retained space and the rounding error. It shows
+  the exact and reduced winners, total variation (TV) and the three
+  largest probability changes from exact.
+- `/restore N PROMPT` puts back the exact coefficients of the first N
+  missing directions ranked by calibration write energy (1–64). The
+  final differences compare the patched distribution with exact. A
+  negative TV reduction means the patch increased error. Even 64 leaves
+  errors from reading the compressed input and rounding.
+
+In this example the exact winner is 愛 (love). Reducing the write changes
+it to 聽 (listen). Restoring eight directions brings 愛 back and reduces
+TV from .012990 to .011662. Try `/restore 8 我愛你` for a case where
+TV increases even though the winner stays the same.
+
+These diagnostics borrow the exact write for one decision. Generation
+never sees it. See [the decomposition](INTERTWINER.md#what-the-projection-retains).
+
 ### Which reads stay exact?
 
 In the three approximate modes, each first-layer head spends its exact reads on the most recent quarter
@@ -427,11 +457,11 @@ rows keep those tests fixed while varying pointer and decoder rules.
 
 | Configuration | Copy locations | Vocabulary correction | Top choice | TV from exact | Copy mass |
 |---|---|---|---:|---:|---:|
-| intertwined | Rank 24 | Off | 少 28.31% | 0.1593 | 0.89% |
-| evidence | Rank 24 | Off | 少 28.42% | 0.1604 | 0.89% |
-| pointer | Rules | Off | 少 28.42% | 0.1605 | 0.89% |
-| decoder | Rank 24 | On | 少 24.56% | 0.1342 | 0.97% |
-| discrete | Rules | On | 少 24.56% | 0.1347 | 0.97% |
+| intertwined | Rank 24 | Off | 少 28.88% | 0.1226 | 0.60% |
+| evidence | Rank 24 | Off | 少 28.98% | 0.1235 | 0.61% |
+| pointer | Rules | Off | 少 28.98% | 0.1243 | 0.61% |
+| decoder | Rank 24 | On | 少 25.11% | 0.0875 | 0.66% |
+| discrete | Rules | On | 少 25.11% | 0.0888 | 0.66% |
 
 On ordinary steps the rank-24 pointer sets the total copy share against
 the vocabulary. Switching to the rules redistributes that share over
@@ -505,23 +535,15 @@ with equal counts of every token across the batch (seed 8142).
 |---|---:|---:|---:|
 | `exact` | 100% | 0 | 100% |
 | `corrected` | 95.78% | 518 | 96.29% |
-| `intertwined` | 94.02% | 735 | 93.07% |
-| `discrete` | 89.17% | 1,331 | 90.82% |
+| `intertwined` | 95.03% | 611 | 95.05% |
+| `discrete` | 90.05% | 1,223 | 92.81% |
 
-Splitting the copy decision raised discrete poem agreement from 86.33%
-to 89.12%. Compiling FF0 recognition added six correct choices. Mean
-total variation from Daughter fell from 0.09090 to 0.07207 overall.
-We used these prefixes to compare alternatives. On 96 fresh sequences
-(seed 9173), agreement rose from 5,307 to 5,497 of 6,144 positions
-and mean TV fell from 0.08828 to 0.07114. Run
-`DAUGHTER_COMPARE=/path/to/previous/daughter just test` to repeat that
-comparison against a saved build.
-
-Corrected has the best poem agreement among approximations. Intertwined
-is the default so you can study the projection and signed routes while
-using the [paired rank-24 pointer](INTERTWINER.md#paired-pointer). The [projection study](INTERTWINER.md#what-the-projection-retains)
-measures how much of the second-layer attention write survives on a
-separate set of prefixes.
+With the joint state and write basis, mean TV on the poem prefixes
+was .03698 for intertwined and .06509 for discrete. At the same rank,
+state-only PCA matched 94.02% and 89.17% of top choices respectively.
+Both bases use the same 192 calibration sequences. The
+[experimental comparison](experiments/ex99.md) used a separate sample
+for write statistics and different generation openings.
 
 For sampled poems we start from the first 32 openings (start marker
 plus six characters). Each program writes 64 characters and reads back
@@ -534,12 +556,15 @@ The ordinary REPL uses its own random generator.
 |---|---:|---:|
 | `exact` | 0 | None |
 | `corrected` | 1,084 | 6.5 |
-| `intertwined` | 1,055 | 12 |
-| `discrete` | 1,202 | 5 |
+| `intertwined` | 921 | 6 |
+| `discrete` | 1,091 | 5 |
 
 Positions start at one and exclude the opening. A single insertion can
 shift many later comparisons. The median excludes identical sequences.
-These counts depend on the sampled openings and draws.
+These counts depend on the sampled openings and draws. Compared with
+the state-only build, intertwined had fewer differing positions (921
+versus 1,055) but its median first difference came earlier (6 versus
+12). The change in first difference is worth tracking separately.
 
 These results measure fidelity to Daughter. They do not assess poetic quality.
 

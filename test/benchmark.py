@@ -53,6 +53,22 @@ def sample(model, prompts):
     return result
 
 
+def write_audit(prompts):
+    """Restore one discarded direction at the final position of each prefix."""
+    raw = subprocess.check_output(["build/daughter", "--write-rows", *prompts], text=True)
+    gains = np.array([[float(x) for x in line.split()] for line in raw.splitlines()])
+    assert gains.shape == (len(prompts), 64)
+    projection = json.loads(Path("projection.json").read_text())
+    return dict(
+        prefixes=len(prompts),
+        axis=projection["joint_axis"],
+        state=projection["state_variance"],
+        energy=projection["write_energy"],
+        gain=gains.mean(axis=0).tolist(),
+        helped=(gains > 0).mean(axis=0).tolist(),
+    )
+
+
 def main():
     torch.set_num_threads(3)
     m = Daughter.load("build")
@@ -85,6 +101,7 @@ def main():
         "shared": {k: v[:192] for k, v in shared.items()},
         "balanced": {k: v[192:] for k, v in shared.items()},
         "sampled": sample(m, ids[:32, :7]),
+        "write_audit": write_audit(prompts[:192]),
     }
     Path("simulations.json").write_text(json.dumps(data, ensure_ascii=False) + "\n")
 

@@ -20,12 +20,12 @@ still use floating-point arithmetic.
 In `just repl`, enter `/ledger 我愛你，你愛` (“I love you, you love …”).
 This runs the discrete generator for the prefix and shows the winner at
 each stage and the final top five. It preserves the selected generation
-mode. Two candidates trade places twice.
+mode. Context moves 我 ahead of 你. Copying narrows the gap.
 
 | Character | Proposal | Context | Topic | With copy |
 |---|---:|---:|---:|---:|
-| 你 (you) | 39.757% | 33.413% | 33.860% | 42.545% |
-| 我 (me) | 25.373% | 43.768% | 43.774% | 37.726% |
+| 你 (you) | 39.757% | 29.638% | 30.038% | 38.907% |
+| 我 (me) | 25.373% | 48.710% | 48.723% | 42.238% |
 
 [procedure.c.in](procedure.c.in) handles one new character at a time.
 The first three columns show vocabulary scores normalized separately
@@ -300,8 +300,8 @@ Run `just notebook` to inspect differences across the cached passages.
 |---|---|---|---|---:|
 | `exact` | Exact pair tables | [Full split relations and 128 value directions](README.md#how-exact-works) | Full split relations | 100.00% |
 | `corrected` | Recent exact, older grouped + rank 8 | Original projections | Original | 95.78% |
-| `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | [Rank 24](INTERTWINER.md#paired-pointer) | 94.02% |
-| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 89.17% |
+| `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | [Rank 24](INTERTWINER.md#paired-pointer) | 95.03% |
+| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 90.05% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use the same two-layer architecture. The final transition

@@ -36,7 +36,7 @@ def _(mo):
     # Daughter · Where do the poems diverge?
     Compare the original PyTorch poetry model with four C programs.
     **Exact** reproduces the checkpoint. **Corrected** reads the most recent quarter exactly
-    in the first attention layer and uses 16 groups with rank-eight corrections farther back. **Intertwined** uses rank-64 second-layer attention, signed feed-forward routes and a rank-24 copy pointer.
+    in the first attention layer and uses 16 groups with rank-eight corrections farther back. **Intertwined** uses rank-64 joint PCA attention in the second layer, signed feed-forward routes and a rank-24 copy pointer.
     **Discrete** uses compiled FF0 tests, rule-based copy locations, rank-24 copy strength and recent-context decoder corrections.
     After three identical tokens it consults the learned pointer.
     """),
@@ -321,6 +321,55 @@ def _(go, length, mo):
     ))
     _fig.update_layout(height=205, margin=dict(t=10,b=40), xaxis_title="Source position, oldest to newest")
     mo.vstack([mo.md(f"**{_k} exact key halves · {_n//4} exact values** per head. Green is exact. Gray is grouped. Position zero has no previous key."), mo.ui.plotly(_fig)])
+    return
+
+
+@app.cell
+def _(mo):
+    write_metric = mo.ui.radio(
+        ["State variance", "Write energy"], value="Write energy", inline=True
+    )
+    mo.vstack([
+        mo.md("""
+        ## Which discarded directions matter?
+        Each point restores **one** coordinate of the second attention write.
+        The vertical axis measures how much closer that brings the next-character
+        distribution to exact mode. Switch the horizontal axis to compare two
+        ways of choosing what to keep. Hover for the joint PCA number and
+        the fraction of decisions helped.
+        """),
+        write_metric,
+    ])
+    return (write_metric,)
+
+
+@app.cell
+def _(cache, go, mo, write_metric):
+    _a = cache["write_audit"]
+    _key = "state" if write_metric.value == "State variance" else "energy"
+    _gain = [10000 * g for g in _a["gain"]]
+    _fig = go.Figure(go.Scatter(
+        x=_a[_key], y=_gain, mode="markers",
+        customdata=list(zip(_a["axis"], _a["helped"], range(1, 65))),
+        marker=dict(size=10, opacity=.85, color=[
+            "#16847a" if i < 8 else "#7660b4" for i in range(64)
+        ]),
+        hovertemplate=("Joint axis %{customdata[0]} · write rank %{customdata[2]}"
+                       "<br>Energy or variance %{x:.3g}<br>TV reduction %{y:.3f} bp"
+                       "<br>Helped %{customdata[1]:.1%}<extra></extra>"),
+    ))
+    _fig.add_hline(y=0, line_width=1, line_color="#8995a3")
+    _fig.update_layout(height=350, margin=dict(t=12, b=45),
+        xaxis_title=write_metric.value + " on calibration sequences",
+        yaxis_title="Mean TV reduction (basis points)")
+    mo.vstack([mo.ui.plotly(_fig), mo.md(f"""
+    **Green** marks the eight coordinates restored together by `/restore 8`.
+    Purple marks the other 56. Positive values mean less error. One basis
+    point is 0.0001 TV. The vertical values average the last decision of
+    {_a['prefixes']} shared prefixes with exact earlier states. Restoring
+    several directions together can have a different effect from adding
+    their individual gains.
+    """)])
     return
 
 

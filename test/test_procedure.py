@@ -23,9 +23,9 @@ class Procedure(unittest.TestCase):
         self.assertEqual(text.count("25 copy rules"), 2)
         self.assertEqual(text.count("learned copy fallback"), 1)
         lines = [" ".join(line.split()) for line in text.splitlines()]
-        self.assertIn("+ 我 25.373% 43.768% 43.774% 37.726%", lines)
-        self.assertIn("+ 你 39.757% 33.413% 33.860% 42.545%", lines)
-        self.assertIn("+ 月 1.599% 2.486% 2.292% 19.365%", lines)
+        self.assertIn("+ 我 25.373% 48.710% 48.723% 42.238%", lines)
+        self.assertIn("+ 你 39.757% 29.638% 30.038% 38.907%", lines)
+        self.assertIn("+ 月 1.599% 2.490% 2.284% 21.144%", lines)
 
     def test_shared_prefixes(self):
         cache = json.loads(Path("simulations.json").read_text())

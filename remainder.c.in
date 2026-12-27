@@ -1,0 +1,141 @@
+// Diagnostic only. Axes in the orthogonal complement, largest write energy first.
+static const Row omitted[D-RANK] = {
+/*@OMITTED@*/
+};
+
+typedef struct {
+    Row state, clean, rounded, delta;
+    double ref[V];
+} WriteProbe;
+
+static void add_direction(Row out, const Row source, const Row axis) {
+    double coefficient = dot(source, axis);
+    for (int i = 0; i < D; i++)
+        out[i] += coefficient * axis[i];
+}
+
+static void project_affine(Row out, const Row in, const Row offset) {
+    memcpy(out, offset, sizeof(Row));
+    for (int k = 0; k < RANK; k++)
+        add_direction(out, in, lift[k]);
+}
+
+// Keep exact final pointer history in h. Reconstruct the first-layer rows
+// in x for the rounded path, and the floating-point lift in context_history.
+static void capture_write(int t, WriteProbe *p) {
+    forward(t+1, 0);
+    memcpy(p->clean, add[t], sizeof(Row));
+    for (int c = 0; c < V; c++)
+        p->ref[c] = exp(lp[t][c]);
+    for (int j = 0; j <= t; j++) {
+        Reading local, broad;
+        first_reads(j, &local, &broad);
+        consequences_0(j, &local, &broad);
+        Row lifted;
+        project_affine(lifted, x[j], lift[RANK]);
+        normalize(context_history[j], lifted);
+    }
+    memcpy(p->state, x[t], sizeof(Row));
+    intertwined_attention(t+1, 0);
+    memcpy(p->rounded, add[t], sizeof(Row));
+    for (int i = 0; i < D; i++)
+        p->delta[i] = p->clean[i] - p->rounded[i];
+}
+
+static int highest(const double *prob) {
+    int best = 0;
+    for (int c = 1; c < V; c++)
+        if (prob[c] > prob[best]) best = c;
+    return best;
+}
+
+static double replay_write(int t, const WriteProbe *p, const Row patch, double *prob) {
+    memcpy(x[t], p->state, sizeof(Row));
+    for (int i = 0; i < D; i++)
+        add[t][i] = p->rounded[i] + patch[i];
+    finish_exact(t);
+    double tv = 0;
+    for (int c = 0; c < V; c++) {
+        prob[c] = exp(lp[t][c]);
+        tv += fabs(prob[c] - p->ref[c]) / 2;
+    }
+    return tv;
+}
+
+static void write_report(FILE *out, const char *label, const double *prob,
+                         const double *ref, double tv) {
+    int winner = highest(prob);
+    fprintf(out, "+ %-10s %s %.3f%%   TV %.6f   top %s\n", label, display(winner),
+            100*prob[winner], tv, winner == highest(ref) ? "same" : "changed");
+}
+
+static void write_norms(int t, const WriteProbe *p, FILE *out) {
+    Row floating, error, inside = {0}, outside, rounding;
+    second_reads(t, t, -1, NULL);
+    project_affine(floating, add[t], restore);
+    for (int i = 0; i < D; i++) {
+        error[i] = p->clean[i] - floating[i];
+        rounding[i] = floating[i] - p->rounded[i];
+    }
+    for (int k = 0; k < RANK; k++)
+        add_direction(inside, error, lift[k]);
+    for (int i = 0; i < D; i++)
+        outside[i] = error[i] - inside[i];
+    fprintf(out, "+ Write norms   discarded %.6f   retained %.6f   rounding %.6f\n",
+            sqrt(dot(outside,outside)), sqrt(dot(inside,inside)), sqrt(dot(rounding,rounding)));
+}
+
+static void largest_changes(FILE *out, const double *ref, const double *prob) {
+    double magnitude[V];
+    for (int i = 0; i < V; i++)
+        magnitude[i] = fabs(prob[i] - ref[i]);
+    fputs("+ Largest changes from exact (percentage points)\n", out);
+    for (int i = 0; i < 3; i++) {
+        int c = highest(magnitude);
+        fprintf(out, "+ %s  %.3f%% -> %.3f%%  %+.3f\n", display(c), 100*ref[c],
+                100*prob[c], 100*(prob[c]-ref[c]));
+        magnitude[c] = -1;
+    }
+}
+
+void daughter_remainder(const char *prompt, FILE *out, int count) {
+    int saved = mode, t = encode(prompt, 0) - 1;
+    if (t < 0 || count < 0 || count > D-RANK) return;
+    mode = EXACT;
+    WriteProbe p;
+    capture_write(t, &p);
+    fputs("+ Second attention only, exact prefix and downstream computation\n", out);
+    write_norms(t, &p, out);
+    write_report(out, "Exact", p.ref, p.ref, 0);
+    Row patch = {0};
+    double prob[V];
+    double before = replay_write(t, &p, patch, prob);
+    write_report(out, "Reduced", prob, p.ref, before);
+    if (count) {
+        for (int k = 0; k < count; k++)
+            add_direction(patch, p.delta, omitted[k]);
+        double after = replay_write(t, &p, patch, prob);
+        fprintf(out, "+ Restored %d/64 by write energy   TV reduction %+.6f\n", count, before-after);
+        write_report(out, "Restored", prob, p.ref, after);
+    }
+    largest_changes(out, p.ref, prob);
+    mode = saved;
+}
+
+// One independent intervention per axis on the same final decision.
+void daughter_write_rows(const char *prompt, FILE *out) {
+    int saved = mode, t = encode(prompt, 0) - 1;
+    if (t < 0) return;
+    mode = EXACT;
+    WriteProbe p;
+    capture_write(t, &p);
+    double prob[V];
+    double before = replay_write(t, &p, (Row){0}, prob);
+    for (int k = 0; k < D-RANK; k++) {
+        Row patch = {0};
+        add_direction(patch, p.delta, omitted[k]);
+        fprintf(out, "%.12g ", before - replay_write(t, &p, patch, prob));
+    }
+    fputc('\n', out);
+    mode = saved;
+}

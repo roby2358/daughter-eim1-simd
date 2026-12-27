@@ -38,10 +38,22 @@ Different attention patterns can yield similar writes.
 ## How the C program builds the smaller heads
 
 [fit_projection.py](fit_projection.py) runs the original model on the
-first 192 sequences in [calibration.txt](calibration.txt). It finds the
-64 principal directions of the centered first-layer states. Collect
-them as columns of U. We chose PCA because it preserves state variance.
-The experiment then checks whether it preserves attention behavior.
+first 192 sequences in [calibration.txt](calibration.txt). Both heads
+need coordinates that can represent their incoming state and the update
+they return. We measure each on those same sequences. Let S be the
+covariance of centered first-layer states and A the covariance of the
+centered sum of the two exact second attention writes.
+
+$$
+J = S / \mathrm{tr}(S) + A / \mathrm{tr}(A).
+$$
+
+The trace is total variance. Normalizing each covariance gives the two
+activities equal weight. U contains the leading 64 orthonormal eigenvectors
+of J. On the fitting sequences they capture **96.90% of state variance**
+and **98.99% of write energy**. These fractions describe the calibration
+data. [Shared-prefix agreement](README.md#rebuild-the-comparison) tests
+the resulting computation on different sequences.
 
 For row vectors, F(x) = xU. A reconstruction of x from y = xU is
 
@@ -51,8 +63,8 @@ $$
 
 Here μ is the mean input state. The offset restores the average in
 directions outside the projection. It cannot recover the particular
-details discarded from x. In this PCA basis the least-squares lift
-has linear part Uᵀ.
+details discarded from x. We lift with Uᵀ so that reconstruction leaves every
+retained coordinate unchanged.
 
 [projection.json](projection.json) stores the rows of Uᵀ, the input
 offset b and a **separate** output offset computed from the mean
@@ -146,22 +158,49 @@ projection and its reduced attention operators remain fixed.
 
 ## What the projection retains
 
-On a separate set of shared prefixes, a smoothed last-two-character table disagreed
-with Daughter at 4,154 of 12,288 poem positions. We examined those
-positions separately. All programs saw identical prefixes.
+Try `/remainder 我愛你`. We use the exact first-layer states throughout
+the visible prefix. At its final position we compute three writes in
+the same 128 coordinates.
 
-| Measurement on table misses | Signed C intertwiner |
-|---|---:|
-| Centered write energy captured by the projection | 74.34% |
-| Local projected skill, using the same incoming state | 0.9898 |
-| Projected skill against Daughter's own run | 0.9726 |
+- W is the exact write.
+- B applies floating-point attention to the reconstructed states and
+  projects the write back into the retained space with its mean offset.
+- C uses the simulator's signed reduced maps on the same incoming states.
 
-Local skill is one minus the sum of squared differences between the
-two paths divided by the squared energy of the centered projected
-reference write. Capture compares that denominator with the energy
-of the full centered write. A skill of 0.9898 says very little about
-the discarded quarter of the energy. It also leaves upstream errors
-out of the comparison.
+With $P=UU^T$, the identity
+
+$$
+W-C=(W-B)(I-P)+(W-B)P+(B-C)
+$$
+
+separates discarded output, error inside the retained space, and
+rounding. The report gives their Euclidean lengths. The vectors add
+exactly, but their lengths need not. The diagnostic runs the exact
+second feed-forward computation, vocabulary readout and pointer on the
+changed write, leaving previous pointer states exact. Its TV therefore
+isolates one decision. The full comparison in `/compare` also changes
+other parts of the computation.
+
+### Restore individual directions
+
+The remaining 64 eigenvectors of J span the discarded space. We order
+them by centered write energy on the calibration set. For a unit column
+d, [the diagnostic](remainder.c.in) adds $((W-C)d)d^T$ to C. The command
+`/restore 8 我愛你` sums the first eight such corrections. It uses the
+exact write to answer a counterfactual question. The four generation
+modes never apply these corrections.
+
+On this prompt, TV increases from .003020 to .003169. A closer write
+can still yield a worse distribution. Even restoring all 64 directions
+leaves the discrepancy in the retained output.
+
+The [notebook](simulations.py) tests each omitted direction individually
+on the last decision of 192 shared prefixes. Restoring 44 of 64 directions
+reduced mean TV. Joint direction 66 gave the largest reduction, about
+1.06 basis points. Direction 65 had the highest write energy. The plot
+uses the current basis. [Experiment 99](experiments/ex99.md) studied an
+earlier state-only basis and used a separate discovery bank for its
+joint variant. Axis numbers depend on the basis.
 
 ## Paired pointer
 
@@ -187,7 +226,7 @@ The resulting 9,216 coefficients replace 32,768 in this path. The binary
 also retains the full weights for the other modes. Run `just cc-pointer`
 with PyTorch and safetensors, then `just build` to refresh the maps.
 
-With this pointer, `intertwined` agrees with Daughter on 94.02% of
+With this pointer, `intertwined` agrees with Daughter on 95.03% of
 [shared prefixes](README.md#rebuild-the-comparison). The factorization
 approximates a bilinear score. It does not prove an exact intertwining
 relation or assign a fixed grammatical role to each axis. The
@@ -207,15 +246,15 @@ is (1−m)V + mC. A deletion can alter m and C independently.
 
 | Removed direction | Source changes | Final changes | Shares alone | Mass alone | Mean decrease in m |
 |---|---:|---:|---:|---:|---:|
-| 1 | 1,885 | 449 | 364 | 266 | 6.58 pp |
-| 2 | 980 | 613 | 226 | 555 | 8.29 pp |
-| 3 | 1,107 | 343 | 287 | 275 | 3.90 pp |
+| 1 | 1,871 | 468 | 365 | 266 | 6.31 pp |
+| 2 | 980 | 623 | 210 | 556 | 8.09 pp |
+| 3 | 1,101 | 334 | 283 | 258 | 3.91 pp |
 
 Each count is out of 6,048. The last two interventions can change
 the same decision. For 1,105 prefixes ending in 。 ， ？ or ！ with a
 visible non-mark after a mark, removing direction 1 raised the number
-of top sources on punctuation from zero to 26. Post-mark sources fell
-from 918 to 882. Removing direction 2 reduced them to 799. This
+of top sources on punctuation from zero to 38. Post-mark sources fell
+from 913 to 872. Removing direction 2 reduced them to 801. This
 supports a boundary effect and a strong contribution to copy mass.
 No individual direction exclusively controls either behavior.
 
@@ -224,7 +263,7 @@ No individual direction exclusively controls either behavior.
 * `intertwined` uses these heads, signed feed-forward routes and the
   paired rank-24 pointer. `discrete` changes FF0 recognition, copy locations and vocabulary
   correction while retaining rank-24 copy strength on ordinary steps. Use `/ablate PROMPT` to separate those changes.
-* The [notebook](simulations.py) uses a different set of poems. Its
+* The [notebook](simulations.py) uses the same prefixes as the pointer audit and additional poems. Its
   [agreement numbers](README.md#rebuild-the-comparison) cover all positions.
   `corrected` retains dense second-layer attention and dense feed-forward
   products as well as the original pointer. Comparing it directly to
