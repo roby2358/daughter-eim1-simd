@@ -101,7 +101,7 @@ static void table_head(int n, int begin, int index, const double *pos) {
             int c = ids[j], r = rule(q, c);
             int literal = mode == EXACT || (calibrating ? pair_exception[0][q * V + c]
                                                     : 2*(t-j) < key_slots);
-            a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t * T + j];
+            a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t - j];
             if (j) {
                 int prev = ids[j - 1];
                 int direct = mode == EXACT || (calibrating ? pair_exception[0][q * V + prev]

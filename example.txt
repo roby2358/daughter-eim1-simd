@@ -1,6 +1,7 @@
 /help
 /axes 你唱我也
 /ledger 我愛你，你愛
+/sound 君同與，年
 /descriptors 琴
 /descriptors 26
 /inspect 月月月

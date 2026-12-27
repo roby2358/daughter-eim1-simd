@@ -12,6 +12,19 @@ typedef double Row[D];
 typedef double Four __attribute__((vector_size(32)));
 static Row embed[V], readout[V], x[T], h[T], add[T];
 static Row head_keys[2][T], head_values[2][T], pointer_keys[T];
+// Only causal positions are read. Keep the checkpoint's float32 rounding
+// after log, multiplication, and the pointer offset.
+static double w_position_0[T], w_position_1[T], w_position_2[T];
+
+static void compile_positions(void) {
+    for (int lag = 0; lag < T; lag++) {
+        float distance = (float)log(lag ? lag : 2);
+        w_position_0[lag] = -2.5f * distance;
+        w_position_1[lag] = -0.7f * distance;
+        w_position_2[lag] = 0.7f - 0.45f * distance;
+    }
+}
+
 static double copy_mass;
 static int ids[T];
 static double lp[T][V];
@@ -73,7 +86,7 @@ static void scores(double *out, Row *k, int t, const double *q, const double *ke
         if (j)
             memcpy(pair, k[j - 1], sizeof(Row) / 2);
         memcpy(pair + D / 2, k[j] + D / 2, sizeof(Row) / 2);
-        out[j] = dot(query, pair) / sqrt(D) + pos[t * T + j];
+        out[j] = dot(query, pair) / sqrt(D) + pos[t - j];
     }
 }
 
@@ -160,7 +173,7 @@ static void paired_scores(double *out, int t, const double *pos) {
             paired_keys[t][i] += dot(h[t - 1], copy_maps[1][i]);
     }
     for (int j = 0; j <= t; j++)
-        out[j] = dot_n(query, paired_keys[j], COPY_RANK) / sqrt(D) + pos[t * T + j];
+        out[j] = dot_n(query, paired_keys[j], COPY_RANK) / sqrt(D) + pos[t - j];
 }
 
 static void predict(int n, int begin, int flags, const double *bias, const double *q, const double *key,
@@ -293,6 +306,7 @@ void daughter_init(void) {
     if (initialized)
         return;
     initialized = 1;
+    compile_positions();
     /*@INIT@*/
     compile_routes(&routes[0][0], w_layers_0_first, 0);
     compile_routes(&routes[0][1], w_layers_0_second, 1);
@@ -625,5 +639,49 @@ void daughter_ledger(const char *prompt, FILE *out) {
         }
         if (k >= 3)
             final[best] = -1;
+    }
+}
+
+// Change only the decoder for the last position. Keep history and pointer logits.
+void daughter_sound(const char *prompt, FILE *out) {
+    int saved = mode, n = encode(prompt, 0);
+    if (!n)
+        return;
+    mode = EXACT;
+    forward(n, 0);
+    mode = saved;
+    int t = n - 1;
+    double votes[V + T], without[V + T], reference[V];
+    candidates(t, votes);
+    memcpy(without, votes, (V + n) * sizeof(double));
+    for (int c = 0; c < V; c++) {
+        without[c] -= sound_score[sound_membership[c]];
+        reference[c] = exp(lp[t][c]);
+    }
+    softmax(without, V + n);
+    for (int j = 0; j < n; j++)
+        without[ids[j]] += without[V + j];
+
+    int shown[V] = {0};
+    fputs("+ Exact readout. Logits by source and probabilities with copy.\n"
+          "+ Char   Identity   D0-95    Sound    Bias     Full    No sound\n", out);
+    // Include each distribution's top five, displaying shared candidates once.
+    for (int pass = 0; pass < 2; pass++) {
+        const double *p = pass ? without : reference;
+        int picked[V] = {0};
+        for (int rank = 0; rank < 5; rank++) {
+            int c = -1;
+            for (int i = 0; i < V; i++)
+                if (!picked[i] && (c < 0 || p[i] > p[c]))
+                    c = i;
+            picked[c] = 1;
+            if (shown[c])
+                continue;
+            shown[c] = 1;
+            double other = other_score[other_membership[c]], sound = sound_score[sound_membership[c]];
+            fprintf(out, "+ %-4s %8.4f %8.4f %8.4f %8.4f %9.5f%% %9.5f%%\n",
+                    display(c), votes[c] - other - sound - w_bias[c], other, sound,
+                    w_bias[c], 100 * reference[c], 100 * without[c]);
+        }
     }
 }

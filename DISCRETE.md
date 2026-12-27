@@ -453,9 +453,10 @@ a successor. We can reproduce some of that preference and still copy
 too often. We have yet to explain when context suppresses copying or
 why the readout favors one related character over another.
 
-Finally, `position.0`, `position.1`, `position.2` and `bias` are
-two-dimensional arrays that the program indexes and adds. They do
-not multiply the state. RMS normalization uses a vector's dot product
+All modes use [three logarithmic lag rules](README.md#which-operations-can-share-work)
+for positional scores. The vocabulary bias has identical rows. The
+[exact sound diagnostic](README.md#does-sound-influence-the-next-character)
+isolates the final 32 descriptor coordinates. RMS normalization uses a vector's dot product
 with itself to determine its scale. It has no learned projection matrix.
 
 ## What the feed-forward neurons respond to

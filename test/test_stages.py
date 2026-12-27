@@ -63,6 +63,12 @@ class Stages(unittest.TestCase):
         )
         torch.set_num_threads(1)
         m = Daughter.load("build")
+        raw = subprocess.check_output(["build/stages"])
+        lags = np.frombuffer(raw, "<f8").reshape(3, 128)
+        t, j = np.tril_indices(128)
+        for i, values in enumerate(lags):
+            expected = m.W[f"position.{i}"].numpy()[t, j]
+            np.testing.assert_array_equal(values[t - j], expected)
         prompts = ["~春風吹過山，秋雨", "月" * 128]
         prompts.extend("".join(m.vocab[i : i + 128]) for i in range(0, 384, 128))
         data = np.frombuffer(subprocess.check_output(["build/stages", *prompts]), "<f8")

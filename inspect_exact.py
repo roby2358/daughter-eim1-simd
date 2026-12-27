@@ -28,8 +28,11 @@ def audit(w):
         levels, n = np.unique(row, return_counts=True)
         default.append(levels[n.argmax()])
     print(
-        "Exceptions after grouping",
-        np.count_nonzero(np.unique(desc.T, axis=0) - default),
+        "Exceptions after splitting and grouping",
+        sum(
+            np.count_nonzero(np.unique(desc[s].T, axis=0) - default[s])
+            for s in (slice(96), slice(96, 128))
+        ),
     )
     print("Bias rows", classes(w["bias"]), "bias columns", classes(w["bias"].T))
     vocab = json.loads(fetch("config.json"))["vocab"]

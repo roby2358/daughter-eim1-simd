@@ -132,7 +132,7 @@ static void context_head(int n, int begin, int index) {
     for (int t = begin; t < n; t++) {
         double a[T];
         for (int j = 0; j <= t; j++) {
-            double s = f->pos[t * T + j];
+            double s = f->pos[t - j];
             for (int u = 0; u < 3; u++)
                 for (int b = 0; b < 3; b++) {
                     int query = symbol_at(t - u);

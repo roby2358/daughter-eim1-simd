@@ -43,7 +43,7 @@ static void axis_report(int t, FILE *out, int batch) {
     for (int i = 0; i < COPY_RANK; i++)
         query[i] = dot(h[t], copy_maps[0][i]);
     for (int j = 0; j <= t; j++)
-        scores[j] = dot_n(query, paired_keys[j], COPY_RANK) / sqrt(D) + w_position_2[t * T + j];
+        scores[j] = dot_n(query, paired_keys[j], COPY_RANK) / sqrt(D) + w_position_2[t - j];
     CopyVote ref = vote_at(logits, scores, t);
     int best = mixed_choice(decoder, &ref, ref.mass);
     if (!batch) {

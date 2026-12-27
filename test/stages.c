@@ -9,6 +9,12 @@ static int skipped, invalid;
 
 int main(int argc, char **argv) {
     daughter_init();
+    if (argc == 1) {
+        fwrite(w_position_0, sizeof(double), T, stdout);
+        fwrite(w_position_1, sizeof(double), T, stdout);
+        fwrite(w_position_2, sizeof(double), T, stdout);
+        return ferror(stdout);
+    }
     daughter_mode("exact");
     for (int i = 1; i < argc; i++)
         forward(encode(argv[i], 0), 0);

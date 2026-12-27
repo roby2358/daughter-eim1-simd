@@ -31,6 +31,8 @@ def constants(config, checkpoint):
         if (item["dtype"] != "F32" or item["shape"] != [128, columns]
                 or end - start != 128 * columns * 4):
             raise ValueError(f"Unsupported tensor layout for {key}")
+        if key in {"position.0", "position.1", "position.2"}:
+            continue  # Generated once by compile_positions from the relative lag.
         values = struct.unpack_from(
             f"<{(end - start) // 4}f", checkpoint, offset + start
         )
@@ -219,7 +221,7 @@ def tensors(checkpoint):
     return result
 
 
-def properties(desc):
+def properties(desc, name):
     """One shared default per coordinate, plus each character's departures."""
     import numpy as np
 
@@ -232,17 +234,17 @@ def properties(desc):
     changes = unique - default
     if not np.array_equal(default + changes[groups.ravel()], desc.T):
         raise ValueError("Descriptor differences must reconstruct exactly")
-    yield f"enum {{ PROPERTY_GROUPS = {len(unique)} }};"
-    yield "static const int membership[V] = {" + ", ".join(map(str, groups.ravel())) + "};"
-    yield "static const Row defaults = {" + ", ".join(x.hex() for x in default) + "};"
-    yield "static const Property properties[] = {"
+    yield f"enum {{ {name.upper()}_GROUPS = {len(unique)} }};"
+    yield "static const int " + name + "_membership[V] = {" + ", ".join(map(str, groups.ravel())) + "};"
+    yield "static const double " + name + "_defaults[] = {" + ", ".join(x.hex() for x in default) + "};"
+    yield "static const Property " + name + "_properties[] = {"
     starts = [0]
     for row in changes:
         for i in np.flatnonzero(row):
             yield f"    {{{i}, {row[i].hex()}}},"
         starts.append(starts[-1] + np.count_nonzero(row))
     yield "};"
-    yield "static const int starts[] = {" + ", ".join(map(str, starts)) + "};"
+    yield "static const int " + name + "_starts[] = {" + ", ".join(map(str, starts)) + "};"
 
 
 def neurons():
@@ -280,7 +282,8 @@ def exact_maps(checkpoint):
     w = tensors(checkpoint)
     if not np.all(w["bias"] == w["bias"][0]):
         raise ValueError("Exact mode requires a position-independent vocabulary bias")
-    yield from properties(w["descriptors"])
+    yield from properties(w["descriptors"][:96], "other")
+    yield from properties(w["descriptors"][96:], "sound")
     yield "enum { TAIL = 8 };"
     yield "static const Row tail_norm[2] = {"
     for layer in range(2):

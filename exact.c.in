@@ -26,7 +26,7 @@ static void retrieve(double *scores, int t, const Relation *relation,
         double match = dot(curr, history[j]);
         if (j)
             match += dot(prev, history[j - 1]);
-        scores[j] = match / sqrt(D) + position[t * T + j];
+        scores[j] = match / sqrt(D) + position[t - j];
     }
 }
 
@@ -69,24 +69,36 @@ static void recall(int t, const Relation *relation, const Directions *map,
     }
 }
 
+// Preserve both vocabulary contributions for the /sound intervention.
+static double other_score[OTHER_GROUPS], sound_score[SOUND_GROUPS];
+
+static void score_groups(double *scores, int count, const double *query, int width,
+                         const double *base, const int *offset, const Property *properties) {
+    double common = dot_n(query, base, width);
+    for (int g = 0; g < count; g++) {
+        scores[g] = common;
+        for (int j = offset[g]; j < offset[g + 1]; j++)
+            scores[g] += query[properties[j].coordinate] * properties[j].delta;
+    }
+}
+
 static void candidates(int t, double *votes) {
     Row description = {0};
     const double *state = h[t];
     for (int i = 0; i < D; i++)
         for (int k = 0; k < D; k++)
             description[k] += state[i] * w_output_meaning[i * D + k];
-    double common = dot(description, defaults), meaning[PROPERTY_GROUPS];
-    for (int group = 0; group < PROPERTY_GROUPS; group++) {
-        meaning[group] = common;
-        for (int j = starts[group]; j < starts[group + 1]; j++)
-            meaning[group] += description[properties[j].coordinate] * properties[j].delta;
-    }
+    score_groups(other_score, OTHER_GROUPS, description, 96,
+                 other_defaults, other_starts, other_properties);
+    score_groups(sound_score, SOUND_GROUPS, description + 96, 32,
+                 sound_defaults, sound_starts, sound_properties);
     // Only descriptor votes are interchangeable. Preserve each identity and copy vote.
     for (int c = 0; c < V; c++) {
         double identity = 0;
         for (int k = 0; k < D; k++)
             identity += state[k] * w_output_word[k * V + c];
-        votes[c] = identity + meaning[membership[c]] + w_bias[c];
+        votes[c] = identity + other_score[other_membership[c]]
+                  + sound_score[sound_membership[c]] + w_bias[c];
     }
     retrieve(votes + V, t, &copy_relation, h, w_position_2);
 }

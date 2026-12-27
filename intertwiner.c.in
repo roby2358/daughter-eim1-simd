@@ -92,7 +92,7 @@ static void intertwined_attention(int n, int begin) {
                     writes[index][t][i] = signed_sum(&r->value[i], compact[t]);
             }
             for (int j = 0; j <= t; j++)
-                a[j] = compact_dot(curr, compact[j]) + r->position[t*T+j]
+                a[j] = compact_dot(curr, compact[j]) + r->position[t - j]
                      + (j ? compact_dot(prev, compact[j-1]) : 0);
             softmax(a, t+1);
             if (mode == DISCRETE) {

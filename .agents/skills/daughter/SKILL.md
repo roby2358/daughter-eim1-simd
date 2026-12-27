@@ -18,3 +18,6 @@ Use `just cc-axes` to replay single-direction deletions on the second shared sam
 Use `just cc-structure` with NumPy to audit exact character equivalence, matrix
 ranks and feed-forward bounds. After each procedural change run `just cc-verify`
 with the test dependencies to check checkpoint agreement and layer states.
+
+Use `just cc-phonetics` with test dependencies and pypinyin 0.55.0 to compare
+descriptor groups against dictionary readings and remove each output term.

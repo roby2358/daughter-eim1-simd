@@ -88,6 +88,7 @@ Run `just repl` and try these commands.
 /swap 今夜我
 /groups uniform
 /groups
+/sound 君同與，年
 /descriptors 琴
 /descriptors 26
 /ledger 我愛你，你愛
@@ -182,7 +183,9 @@ the procedural path against PyTorch.
 
 **Descriptor votes.** All 49,152 descriptor entries are nonzero. The
 transpiler picks the most frequent value of each coordinate as a common
-description and stores 13,233 differences across 378 distinct lists.
+description. Coordinates 0–95 have 325 distinct lists and 96–127 have
+308. The two blocks together need 10,965 differences. Across the whole
+128-coordinate vector there are 378 distinct descriptions.
 At each step the decoder scores the common description once, then adds
 the contributions of each list. The build checks that adding the
 differences back reproduces every original coordinate exactly.
@@ -195,8 +198,14 @@ split-key attention profiles in each head.
 
 **Bias and position.** All 128 rows of the vocabulary bias are identical.
 The transpiler checks this equality and the exact decoder reads a single
-row. The two ordinary attention heads and the pointer still use position
-information. Each of the six split relations in the second layer and
+row. For a query at t and source at j, set d to t − j, replacing zero
+with two. The local and broad heads add −2.5 ln(d) and −0.7 ln(d).
+The pointer adds 0.7 − 0.45 ln(d). All three favor the immediately
+preceding position. [Startup](kernels.c.in) computes three 128-entry
+lag tables, rounding the logarithm and arithmetic to float32. Tests check
+exact equality at all 24,768 causal entries in the original matrices.
+
+Each of the six split relations in the second layer and
 pointer uses all 64 original paired directions. This avoids storing six
 additional dense 128 × 128 matrices.
 
@@ -208,6 +217,49 @@ output is zero and the last eight products can be skipped. The test
 binary independently finishes every skipped dot product in the stage
 test. All 62,178 early exits in that test produced zero after ReLU.
 All vocabulary and copy candidates still enter the joint softmax.
+
+## Does sound influence the next character?
+
+Try `/sound 君同與，年` in `just repl`. This diagnostic runs exact inference
+regardless of the selected generation mode. It lists the union of the
+top five candidates before and after removing coordinates 96–127 from
+the vocabulary readout. The four signed columns are additive logits.
+The final two columns include the pointer. Removing a term changes the
+joint normalization, even for a character whose own score hardly moves.
+
+| Candidate | Full | Without sound at output |
+|---|---:|---:|
+| 年 | 15.67% | 13.19% |
+| 同 | 13.01% | 13.32% |
+
+Here the sound term helps 年 repeat. The first 96 coordinates also
+matter. Removing those alone flips the same winner. Across 12,288 fixed
+poem prefixes, removing the last 32 changed 1,003 winners (8.16%).
+Removing the first 96 changed 4,399 (35.80%). These interventions keep
+the input descriptors, hidden states and copy logits intact. They do
+not measure the full influence of sound or whether a poem rhymes.
+
+### Why call the last block sound?
+
+[The audit](phonetics.py) compares all 70,500 pairs of the 376 alphabetic
+characters with [pypinyin](https://github.com/mozillazg/python-pinyin)
+0.55.0. It uses single-character Mandarin readings including tone. Of
+82 pairs with identical final blocks, 80 share the first listed reading
+and all 82 share at least one reading. The converse is weaker. There are
+268 pairs with some shared reading. For the first 96 coordinates only
+one of 90 identical pairs shares a reading.
+
+On first-listed readings, pairs with the same syllable but different
+tones have mean cosine .933 in the last block. Among distinct syllables,
+a shared final (the vowel and ending) gives .716 versus −.039 otherwise.
+Shared initials and shared tones show smaller differences (.031 versus
+−.009 and .039 versus −.021). This supports a pronunciation interpretation,
+especially sensitivity to finals. It does not identify separate axes
+for initials, finals or tones. We leave coordinates 0–95 together because
+their semantic and grammatical roles remain unresolved.
+
+Run `just cc-phonetics` with the test dependencies and `pypinyin==0.55.0`
+to reproduce these measurements. The dictionary is only used in the audit.
 
 ## Inspect recognition and expression
 
@@ -395,15 +447,16 @@ all 384 characters at every position in each set.
 |---|---:|---:|---:|
 | Shared poems | 12,288 | 0 | 1.78 × 10⁻¹⁴ |
 | Balanced control | 3,072 | 0 | 1.07 × 10⁻¹⁴ |
-| Edge cases and window shifts | 803 | 0 | 1.24 × 10⁻¹⁴ |
+| Edge cases and window shifts | 803 | 0 | 8.88 × 10⁻¹⁵ |
 
 ## Implementation and tests
 
 Run `just transpile` to produce `build/daughter.c` and `build/daughter.h`.
 [transpile.py](transpile.py) parses the pinned Python source without
 running it. It expands the loops over layers and heads and binds each
-operation to its named tensors. The 638,976 numbers appear as exact
-hexadecimal C literals, widened from float32 to double precision.
+operation to its named tensors. The three position tables are generated by rule.
+The remaining checkpoint weights appear as hexadecimal C literals,
+widened from float32 to double precision.
 There is no binary payload or checkpoint reader in the generated code.
 
 The transpiler specializes this version of Daughter. The operation

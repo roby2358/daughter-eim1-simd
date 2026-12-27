@@ -99,7 +99,7 @@ static void discrete_scores(double *out, int t, const double *pos) {
         double s = 0;
         for (int i = 0; i < FIELDS; i++)
             s += copy_rules[i][f[i]];
-        out[j] = s + pos[t * T + j];
+        out[j] = s + pos[t - j];
     }
 }
 
@@ -188,7 +188,7 @@ static void prepare_pointer(const double *q, const double *key, const double *po
             normalize(h[t], x[t]);
             scores(s, pointer_keys, t, q, key, pos);
             for (int j = 0; j <= t; j++)
-                residual[n++] = s[j] - pos[t * T + j];
+                residual[n++] = s[j] - pos[t - j];
         }
     }
     for (int i = 0; i < FIELDS; i++)

@@ -62,3 +62,6 @@ cc-structure: transpile
 
 cc-verify: build
     PYTHONPATH="build:test${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest test_exact test_stages test_simulations
+
+cc-phonetics: transpile
+    PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" OPENBLAS_NUM_THREADS=1 python3 phonetics.py
