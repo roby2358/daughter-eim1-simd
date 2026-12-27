@@ -22,6 +22,7 @@ class FeedForward(unittest.TestCase):
         rms = json.loads(Path("feedforward.json").read_text())["rms_58_over_123"]
         commands = [
             f"/compare {prompt}",
+            "/unit 0 5 今夜我",
             f"/unit 1 58 {prompt}",
             f"/ff {prompt}",
             "/unit 2 999 bad",
@@ -32,6 +33,17 @@ class FeedForward(unittest.TestCase):
         output = subprocess.check_output(
             ["build/daughter"], text=True, input="\n".join(commands) + "\n"
         )
+        line = next(s for s in output.splitlines() if "Exact FF0 evidence" in s)
+        direct, local, broad, scale, activation = map(float, re.findall(r"[+-]?\d+\.\d+", line))
+        self.assertLess(direct + local, 0)
+        self.assertLess(direct + broad, 0)
+        self.assertGreater(activation, 0)
+        self.assertAlmostEqual((direct + local + broad) / scale, activation, delta=2e-7)
+        discrete = next(s for s in output.splitlines() if "Discrete FF0 evidence" in s)
+        word, near, far, _, response = map(float, re.findall(r"[+-]?\d+\.\d+", discrete))
+        self.assertEqual(direct, word)
+        self.assertLess(word + near + far, 0)
+        self.assertEqual(response, 0)
         self.assertIn("Usage /unit", output)
         self.assertIn("31 levels", output)
         units = re.findall(r"L1\.(\d+) +[+-]\d\.\d+ +(\d+\.\d+)", output)
@@ -70,7 +82,7 @@ class FeedForward(unittest.TestCase):
             next((i for i, (x, y) in enumerate(zip(a, b), 1) if x != y), None)
             for a, b in zip(table["Daughter"], table["discrete"])
         ]
-        self.assertEqual(statistics.median(x for x in differences if x), 3.0)
+        self.assertEqual(statistics.median(x for x in differences if x), 5.0)
         shared = data["shared"]
         indices = [0, 17, 96, 191]
         raw = subprocess.check_output(

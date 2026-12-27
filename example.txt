@@ -20,4 +20,7 @@
 /groups
 /groups uniform
 /mode exact
+/relay 春風夜。月
+/unit 0 5 今夜我
+/ablate 今夜我
 /quit

@@ -39,7 +39,7 @@ static const char *random_prompt(void) {
     return prompts[rand() % (sizeof prompts / sizeof prompts[0])];
 }
 
-enum Action { GENERATE, COMPARE, INSPECT, LEDGER, ABLATE, FF, AXES, SWAP, SOUND };
+enum Action { GENERATE, COMPARE, INSPECT, LEDGER, ABLATE, FF, AXES, SWAP, SOUND, RELAY };
 
 static void run_prompt(const char *prompt, enum Action action) {
     if (*prompt == '~')
@@ -51,7 +51,8 @@ static void run_prompt(const char *prompt, enum Action action) {
     strcpy(text + 1, prompt);
     static void (*const report[])(const char *, FILE *) = {
         [COMPARE] = daughter_compare, [INSPECT] = daughter_inspect, [ABLATE] = daughter_ablate,
-        [LEDGER] = daughter_ledger, [FF] = daughter_ff, [SWAP] = daughter_swap, [SOUND] = daughter_sound
+        [LEDGER] = daughter_ledger, [FF] = daughter_ff, [SWAP] = daughter_swap, [SOUND] = daughter_sound,
+        [RELAY] = daughter_relay
     };
     if (action == AXES) {
         daughter_axes(text, stdout, 0);
@@ -177,6 +178,7 @@ int main(int argc, char **argv) {
             puts("+ /ff PROMPT   Compare exact and discrete feed-forward activations");
             puts("+ /unit LAYER UNIT PROMPT   Inspect a neuron and its output neighbors");
             puts("+ /swap PROMPT   Exchange recognition and expression for L1 units 58 and 123");
+            puts("+ /relay PROMPT     Trace four exact routes through the last three characters");
             puts("+ /sound PROMPT     Exact scores with and without the last 32 output descriptors");
             puts("+ /ledger PROMPT    Trace discrete candidate probabilities");
             puts("+ /axes PROMPT      Remove each intertwined pointer direction");
@@ -213,6 +215,10 @@ int main(int argc, char **argv) {
         }
         if (!strncmp(line, "/swap ", 6)) {
             run_prompt(line + 6, SWAP);
+            continue;
+        }
+        if (!strncmp(line, "/relay ", 7)) {
+            run_prompt(line + 7, RELAY);
             continue;
         }
         if (!strncmp(line, "/sound ", 7)) {

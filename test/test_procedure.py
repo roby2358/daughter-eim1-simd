@@ -23,9 +23,9 @@ class Procedure(unittest.TestCase):
         self.assertEqual(text.count("25 copy rules"), 2)
         self.assertEqual(text.count("learned copy fallback"), 1)
         lines = [" ".join(line.split()) for line in text.splitlines()]
-        self.assertIn("+ 我 25.334% 43.660% 43.667% 37.690%", lines)
-        self.assertIn("+ 你 39.788% 33.469% 33.917% 42.512%", lines)
-        self.assertIn("+ 月 1.597% 2.484% 2.292% 19.461%", lines)
+        self.assertIn("+ 我 25.373% 43.768% 43.774% 37.726%", lines)
+        self.assertIn("+ 你 39.757% 33.413% 33.860% 42.545%", lines)
+        self.assertIn("+ 月 1.599% 2.486% 2.292% 19.365%", lines)
 
     def test_shared_prefixes(self):
         cache = json.loads(Path("simulations.json").read_text())
@@ -45,3 +45,21 @@ class Procedure(unittest.TestCase):
             print(f"Discrete comparison over {len(tv)} positions, maximum TV {tv.max():.3g}")
             self.assertLess(tv.max(), 1e-10)
             np.testing.assert_array_equal(p.argmax(1), old.argmax(1))
+
+    @unittest.skipUnless("DAUGHTER_COMPARE" in os.environ, "optional previous build comparison")
+    def test_fresh_poems(self):
+        import torch
+        from benchmark import Daughter, draw, texts
+
+        torch.set_num_threads(2)
+        model = Daughter.load("build")
+        ids = draw(model, 9173)
+        prompts = texts(model, ids)
+        target = torch.cat([model.forward(b).exp() for b in ids.split(16)]).numpy()
+        target = target.reshape(-1, 384)
+        for exe in (os.environ["DAUGHTER_COMPARE"], "build/daughter"):
+            p = distributions(exe, prompts)
+            hits = np.count_nonzero(p.argmax(1) == target.argmax(1))
+            distance = abs(target - p).sum(1).mean() / 2
+            print(f"{exe}: {hits}/{len(p)}, mean TV {distance:.6f}", flush=True)
+            np.testing.assert_allclose(p.sum(1), 1, rtol=0, atol=1e-12)

@@ -222,8 +222,8 @@ No individual direction exclusively controls either behavior.
 ## Where to look
 
 * `intertwined` uses these heads, signed feed-forward routes and the
-  paired rank-24 pointer. `discrete` changes the pointer and vocabulary
-  correction. Use `/ablate PROMPT` to separate those changes.
+  paired rank-24 pointer. `discrete` changes FF0 recognition, copy locations and vocabulary
+  correction while retaining rank-24 copy strength on ordinary steps. Use `/ablate PROMPT` to separate those changes.
 * The [notebook](simulations.py) uses a different set of poems. Its
   [agreement numbers](README.md#rebuild-the-comparison) cover all positions.
   `corrected` retains dense second-layer attention and dense feed-forward

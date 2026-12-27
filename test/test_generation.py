@@ -23,15 +23,18 @@ class Generation(unittest.TestCase):
             input="/compare 夢裏我還有多\n/ablate 夢裏我還有多\n/quit\n", text=True
         )
         rows = [line.removeprefix("> ") for line in result.splitlines() if " TV " in line]
-        self.assertEqual(len(rows), 9)
+        self.assertEqual(len(rows), 10)
         self.assertEqual([line.split()[1] for line in rows[4:]],
-                         ["exact", "intertwined", "pointer", "decoder", "discrete"])
-        for i, j in [(0, 4), (2, 5), (3, 8)]:
+                         ["exact", "intertwined", "evidence", "pointer", "decoder", "discrete"])
+        for i, j in [(0, 4), (2, 5), (3, 9)]:
             self.assertEqual(rows[i], rows[j].split("   copy")[0])
         for line in rows[4:]:
             fields = line.split()
             self.assertAlmostEqual(float(fields[-3][:-1]) + float(fields[-1][:-1]), 100, places=2)
-        self.assertEqual(len({line.split(" TV ")[1].split()[0] for line in rows[5:9]}), 4)
+        shares = [line.split("copy")[1].split("%")[0] for line in rows[6:]]
+        self.assertEqual(shares[0], shares[1])
+        self.assertEqual(shares[2], shares[3])
+        self.assertEqual(len({line.split(" TV ")[1].split()[0] for line in rows[6:10]}), 4)
 
     def test_options(self):
         cmd = ["build/daughter", "--seed", "0", "--mode", "exact",
@@ -74,4 +77,4 @@ class Generation(unittest.TestCase):
         # Intertwined uses 24 directions. The discrete fallback still
         # uses the full pointer, with and without decoder correction.
         mass = [float(row.split("copy")[1].split("%")[0]) for row in rows]
-        self.assertEqual(mass, [18.04, 16.87, 18.81, 16.64, 18.55])
+        self.assertEqual(mass, [18.04, 16.87, 16.80, 18.73, 16.56, 18.46])

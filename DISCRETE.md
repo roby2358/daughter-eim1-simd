@@ -6,8 +6,9 @@ when the model chooses the next character.
 
 In `discrete` mode, layer 0 uses character groups and layer 1 uses a
 [rank-64 intertwiner](INTERTWINER.md).
-The pointer uses rules except after three identical tokens. **Both feed-forward networks
-use signed integer routes during generation.** Original matrices remain
+The pointer splits copy strength from source selection. FF0 uses
+precomputed evidence for recognition and signed routes for expression.
+FF1 uses signed routes for both operations. Original matrices remain
 available for calibration and for exact and corrected generation. Activations,
 scales, normalization, softmax, weighted sums and vocabulary projection
 still use floating-point arithmetic.
@@ -23,8 +24,8 @@ mode. Two candidates trade places twice.
 
 | Character | Proposal | Context | Topic | With copy |
 |---|---:|---:|---:|---:|
-| 你 (you) | 39.788% | 33.469% | 33.917% | 42.512% |
-| 我 (me) | 25.334% | 43.660% | 43.667% | 37.690% |
+| 你 (you) | 39.757% | 33.413% | 33.860% | 42.545% |
+| 我 (me) | 25.373% | 43.768% | 43.774% | 37.726% |
 
 [procedure.c.in](procedure.c.in) handles one new character at a time.
 The first three columns show vocabulary scores normalized separately
@@ -41,8 +42,8 @@ before sampling temperature and unknown-character exclusion.
 3. **Topic.** Apply the calibrated correction chosen by the last eight
    positions. This column isolates one group bias. Other computations
    also depend on semantic descriptors.
-4. **With copy.** Score each previous occurrence, combine occurrences by
-   character, add vocabulary mass and normalize. Try `/ledger 月月月`
+4. **With copy.** Blend vocabulary probabilities with the rule distribution
+   over visible characters using the rank-24 copy share. Try `/ledger 月月月`
    to see the learned fallback.
 
 The ledger exposes each stage's contribution to the distribution.
@@ -150,7 +151,7 @@ semantic names for the eight directions. The two bases and codes use
 
 ### Head 0 · Steeper distance penalty
 
-`table_head(n, begin, 0, w_position_0)` looks up the preceding and current
+The local `table_read` looks up the preceding and current
 halves separately. For the example, its score is
 
 ```text
@@ -164,7 +165,7 @@ adds **−4.024** at this five-character distance.
 
 ### Head 1 · Shallower distance penalty
 
-`table_head(n, begin, 1, w_position_1)` uses the same character IDs and
+The broad `table_read` uses the same character IDs and
 distance cutoffs with its own learned scores and vectors.
 
 ```text
@@ -177,26 +178,25 @@ because the character scores also matter.
 
 Each head separately applies softmax across all visible sources. It
 multiplies each source vector by the resulting attention weight and sums
-the vectors. Both heads read the same input and add their results to
-the same accumulator.
+the vectors. Both heads read the same input and retain separate messages.
 
 ### Feed-forward network 0 · Combine the updates
 
-The function `feedforward` in [kernels.c.in](kernels.c.in) first adds
-both head outputs to the original 128-number character vector. It then
-runs a small neural network independently at each position.
+At startup, project the embeddings, recent values, group means and eight
+correction directions per head onto every FF0 test. During generation
+`discrete_read` weights those projections with the very same source weights
+and correction coefficients as the message. This preserves the original
+recognition weights even when the messages themselves are approximate.
 
 ```text
-state  = embedding + head_0 + head_1
-hidden = ReLU(layers.0.first × RMSNorm(state))
-output = state + layers.0.second × hidden
+state  = embedding + local + broad
+hidden = ReLU((direct_tests + local_tests + broad_tests) / RMS_scale(state))
+output = state + signed_write(hidden)
 ```
 
-RMSNorm divides the vector by the square root of its mean squared
-coordinate plus 0.000001. ReLU sets negative coordinates to zero.
-The two additions preserve the information already present in the state.
-Both 128 × 128 matrices come from the checkpoint. In discrete mode the
-products in this formula use the rounded coefficients described below.
+The scale is the square root of the mean squared coordinate plus 0.000001.
+Try [`/unit 0 5 今夜我`](README.md#what-made-a-condition-fire) to see the
+two head contributions on either side of an activation threshold.
 
 ## Layer 1 · Two heads reading projected states
 
@@ -242,8 +242,9 @@ the coefficients of both products can differ from the checkpoint.
 Daughter can generate a character from its vocabulary or copy one from
 a visible position. The original pointer uses learned query and split-key
 projections on the final normalized states. In [pointer.c.in](pointer.c.in),
-`discrete_scores` replaces those projections with **25 additive lookups**
-and the original pointer position bias on ordinary steps.
+`discrete_scores` chooses source proportions with **25 additive lookups**
+and the original pointer position bias on ordinary steps. The learned
+rank-24 maps still determine the overall probability of copying.
 
 **A run of three or more equal tokens** triggers one exception. The
 learned pointer recomputes all visible keys and the current query
@@ -284,11 +285,11 @@ characters abstain. The winning group selects a vector of 384 corrections
 estimated from the difference between exact and calibration lookup vocabulary
 scores. With no votes, the correction is zero.
 
-`combine_candidates` subtracts a shared maximum from both sets of scores
-before exponentiation. It sums copy masses by character and normalizes
-the combined masses once. This is equivalent to a joint softmax followed
-by summing probabilities for identical characters.
-A character can therefore win without being the highest-scoring copy source.
+`combine_candidates` computes three distributions. The paired pointer
+and the corrected vocabulary provide the two log totals for the blend.
+The 25 rules provide a conditional distribution over source positions.
+Repeated occurrences contribute to the same character. On a triple, the
+full pointer supplies both the log total and the position distribution.
 
 ## Check each substitution
 
@@ -300,11 +301,11 @@ Run `just notebook` to inspect differences across the cached passages.
 | `exact` | Exact pair tables | [Full split relations and 128 value directions](README.md#how-exact-works) | Full split relations | 100.00% |
 | `corrected` | Recent exact, older grouped + rank 8 | Original projections | Original | 95.78% |
 | `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | [Rank 24](INTERTWINER.md#paired-pointer) | 94.02% |
-| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 86.33% |
+| `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 89.17% |
 
 These are top-choice agreements on 12,288 shared poem prefixes. All
 four modes use the same two-layer architecture. The final transition
-changes the pointer and decoder. Both modes use signed feed-forward routes. Use
+changes FF0 recognition, pointer locations and the decoder. Use
 [`/ablate`](README.md#separate-pointer-and-decoder-changes) to vary
 each independently on your own prefix. See the [benchmark procedure](README.md#rebuild-the-comparison)
 for the sampling and disagreement measurements.
@@ -345,8 +346,10 @@ embed[c]   = input.word[:, c]  + input.meaning  × descriptors[:, c]
 readout[c] = output.word[:, c] + output.meaning × descriptors[:, c]
 ```
 
-The [exact decoder](README.md#which-operations-can-share-work) shares
-descriptor votes across 378 distinct lists. Discrete uses the expanded
+All modes build the input with `compose_inputs`. It scores 325 association
+lists and 308 sound lists per input dimension, then adds each character's
+identity. The [exact decoder](README.md#which-operations-can-share-work)
+reuses these lists with the output weights. Discrete uses the expanded
 readout above. All positions share the same vocabulary bias in this
 checkpoint, though attention scores still depend on position.
 
@@ -419,7 +422,7 @@ whether it passes along a topic, a grammatical cue or something else.
 
 A single feature gives us a concrete way to read these matrices.
 In the dense version, take row 17 of `layers.0.first` and dot it with
-the normalized state. Discrete mode uses the corresponding signed sum.
+the normalized state. Discrete mode adds the corresponding precomputed evidence and divides by the RMS scale.
 If the answer is negative, ReLU sets it to zero. If the answer is
 +0.6, feature 17 adds **0.6 times column 17 of `layers.0.second`** to
 the residual stream. All 128 features contribute this way. The example
@@ -435,6 +438,7 @@ through the residual connection.
 
 | Product | From | To | When discrete mode uses it |
 |---|---|---|---|
+| Paired pointer maps | Current and previous normalized states | 24 query and key coordinates for total copy strength | Ordinary steps |
 | `pointer.q × h` | Final normalized state, 128 | Copy query, 128 | Calibration and repeated runs |
 | `pointer.k × h` | Final normalized state, 128 | Copy key, 128, later combined across adjacent positions | Calibration and repeated runs |
 | `Qcopy × split(Kcopy)ᵀ / √128` | Copy queries and split keys | One score per query and visible source | Calibration and repeated runs |
@@ -530,7 +534,7 @@ This recovers the product with rounded weights. The three FFN0 groups came from 
 probes. Control edits produced similar responses. The path numbers
 identify numerical partitions with no established semantic meaning.
 
-The four matrices use 65,536 signed codes and 768 active scales.
+Intertwined uses all four sets of routes. Discrete skips the first signed product.
 The original weights remain available for the dense modes.
 
 ## Recognition and expression

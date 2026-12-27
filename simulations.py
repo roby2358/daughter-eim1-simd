@@ -37,7 +37,7 @@ def _(mo):
     Compare the original PyTorch poetry model with four C programs.
     **Exact** reproduces the checkpoint. **Corrected** reads the most recent quarter exactly
     in the first attention layer and uses 16 groups with rank-eight corrections farther back. **Intertwined** uses rank-64 second-layer attention, signed feed-forward routes and a rank-24 copy pointer.
-    **Discrete** adds copy rules and recent-context decoder corrections.
+    **Discrete** uses compiled FF0 tests, rule-based copy locations, rank-24 copy strength and recent-context decoder corrections.
     After three identical tokens it consults the learned pointer.
     """),
             view,

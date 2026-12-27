@@ -17,17 +17,29 @@ def reference(m, ids):
     for layer in range(2):
         name = f"layers.{layer}"
         h = rms_norm(x)
+        if layer == 0:
+            tests = m.W["layers.0.first"].T
+            parts = [x @ tests]
         for i in range(2):
             key = f"{name}.heads.{i}"
-            x = x + cache[key] @ (h @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
+            message = cache[key] @ (h @ m.W[key + ".v"].T) @ m.W[key + ".o"].T
+            x = x + message
+            if layer == 0:
+                parts.append(message @ tests)
         rows.append(x)
+        if layer == 0:
+            rows.extend(parts + [cache["layers.0.mlp"]])
         x = x + cache[name + ".mlp"] @ m.W[name + ".second"].T
         rows.append(x)
     h = rms_norm(x)
     vocab = h @ m.unembed.T + m.W["bias"][: ids.size(1)]
     copy = m._scores(h, "pointer", 2)
     for t in range(ids.size(1)):
-        yield [row[0, t] for row in rows] + [vocab[0, t], copy[0, t, : t + 1]]
+        yield [row[0, t] for row in rows] + [
+            vocab[0, t],
+            copy[0, t, : t + 1],
+            cache["copy"][0, t].sum().reshape(1),
+        ]
 
 
 class Stages(unittest.TestCase):
@@ -72,7 +84,7 @@ class Stages(unittest.TestCase):
         prompts = ["~春風吹過山，秋雨", "月" * 128]
         prompts.extend("".join(m.vocab[i : i + 128]) for i in range(0, 384, 128))
         data = np.frombuffer(subprocess.check_output(["build/stages", *prompts]), "<f8")
-        errors = np.zeros(6)
+        errors = np.zeros(11)
         offset = 0
         for prompt in prompts:
             for row in reference(m, torch.tensor([m.encode(prompt)])):
@@ -83,5 +95,5 @@ class Stages(unittest.TestCase):
                         errors[i], np.abs(actual - target.numpy()).max()
                     )
         self.assertEqual(offset, len(data))
-        print("Max error A0 FF0 A1 FF1 vocabulary pointer", errors)
+        print("Max error A0 character local broad activation FF0 A1 FF1 vocabulary pointer copy_mass", errors)
         self.assertLess(errors.max(), 1e-12)

@@ -5,34 +5,65 @@ typedef struct {
 } Ledger;
 static Ledger ledger;
 
-// Combine copy occurrences by character, then normalize the V candidates.
-// One shared shift preserves the relative scale of vocabulary and copy scores.
-static void combine_candidates(int t) {
-    double scores[T], copied[V] = {0}, peak = -INFINITY;
+// Rules distribute the copy share across positions. A separate paired
+// pointer supplies the share. Always update its keys, even on a triple.
+static void combine_candidates(int t, int flags) {
+    double scores[T], paired[T], generate[V];
+    memcpy(generate, ledger.topic, sizeof generate);
+    paired_scores(paired, t, w_position_2);
+    if (!(flags & COPY_RULES)) {
+        blend_copy(t, generate, paired, NULL);
+        return;
+    }
     discrete_scores(scores, t, w_position_2);
-    for (int c = 0; c < V; c++)
-        peak = fmax(peak, ledger.topic[c]);
-    for (int j = 0; j <= t; j++)
-        peak = fmax(peak, scores[j]);
-    double total = 0, copy = 0;
-    for (int j = 0; j <= t; j++) {
-        double mass = exp(scores[j] - peak);
-        copied[ids[j]] += mass;
-        copy += mass;
-    }
-    for (int c = 0; c < V; c++) {
-        lp[t][c] = exp(ledger.topic[c] - peak) + copied[c];
-        total += lp[t][c];
-    }
-    copy_mass = copy / total;
-    for (int c = 0; c < V; c++)
-        lp[t][c] = log(lp[t][c] / total);
+    blend_copy(t, generate, scores, repeated_cue(t) ? NULL : paired);
 }
 
-static void append_discrete(int t) {
+// Project the grouped writes and rank-eight corrections onto the same
+// FF0 tests as exact. Recent values reuse the full character tables.
+static Row group_test[2][GROUPS], correction_test[2][VALUE_RANK];
+
+static void compile_group_tests(void) {
+    for (int head = 0; head < 2; head++) {
+        for (int g = 0; g < GROUPS; g++)
+            linear(group_test[head][g], w_layers_0_first, means[head].values[g]);
+        for (int k = 0; k < VALUE_RANK; k++)
+            linear(correction_test[head][k], w_layers_0_first, value_basis[head][k]);
+    }
+}
+
+static void discrete_read(Row message, Row tests, int t, int head, const double *position) {
+    Sources sources;
+    table_read(message, t, head, position, &sources);
+    memset(tests, 0, sizeof(Row));
+    for (int j = 0; j <= t; j++) {
+        int c = ids[j];
+        const double *row = recent_value(t, j) ? head_test[head][c]
+                                               : group_test[head][labels[0][c]];
+        for (int i = 0; i < D; i++)
+            tests[i] += sources.weight[j] * row[i];
+    }
+    for (int k = 0; k < VALUE_RANK; k++)
+        for (int i = 0; i < D; i++)
+            tests[i] += sources.correction[k] * correction_test[head][k][i];
+}
+
+static void discrete_first(int t) {
+    Row local = {0}, broad = {0}, change;
+    discrete_read(local, discrete_evidence.local, t, 0, w_position_0);
+    discrete_read(broad, discrete_evidence.broad, t, 1, w_position_1);
+    for (int i = 0; i < D; i++)
+        x[t][i] = embed[ids[t]][i] + (local[i] + broad[i]);
+    activate_first(t, &discrete_evidence);
+    route(change, &routes[0][1], last_activation[0]);
+    for (int i = 0; i < D; i++)
+        x[t][i] += change[i];
+}
+
+static void append_discrete(int t, int flags) {
     Row proposal, change;
     prepare_features(t + 1, t);
-    first_layer(t + 1, t);
+    discrete_first(t);
     normalize(proposal, x[t]);
     intertwined_attention(t + 1, t);
     feedforward(t + 1, t, w_layers_1_first, w_layers_1_second);
@@ -44,6 +75,7 @@ static void append_discrete(int t) {
         ledger.context[c] = ledger.proposal[c] + dot(readout[c], change);
     }
     memcpy(ledger.topic, ledger.context, sizeof ledger.topic);
-    apply_theme(ledger.topic, t);
-    combine_candidates(t);
+    if (flags & DECODER_RULES)
+        apply_theme(ledger.topic, t);
+    combine_candidates(t, flags);
 }

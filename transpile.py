@@ -109,7 +109,12 @@ def lower(source, config):
     for target, expr, env in assignments(methods["__init__"].body, {}):
         if target in tables:
             args = ", ".join(weights(expr, env))
-            init.append(f"    embeddings({tables[target]}, {args});")
+            if target == "self.embed":
+                if args != "w_input_word, w_input_meaning, w_descriptors":
+                    raise ValueError("Unexpected input embedding operands")
+                init.append("    compose_inputs();")
+            else:
+                init.append(f"    embeddings({tables[target]}, {args});")
 
     scores = methods["_scores"]
     for target, expr, env in assignments(methods["forward"].body, {"c": config}):
@@ -250,16 +255,18 @@ def properties(desc, name):
 def neurons():
     """Emit fixed condition and consequence addresses for each learned unit."""
     for layer in range(2):
-        yield f"static void consequences_{layer}(int t) {{"
-        yield "    Row state, change = {0};"
+        name = "consequences_1" if layer else "write_first"
+        yield f"static void {name}(int t) {{"
+        yield "    Row change = {0};"
         yield f"    double *active = last_activation[{layer}];"
-        yield "    normalize(state, x[t]);"
-        yield "    const double *tail = state + D - TAIL;"
-        yield "    double remaining = sqrt(dot_n(tail, tail, TAIL));"
-        for k in range(128):
-            yield (f"    active[{k}] = condition(state, w_layers_{layer}_first + {k} * D,"
-                   f" remaining, tail_norm[{layer}][{k}]);")
         if layer:
+            yield "    Row state;"
+            yield "    normalize(state, x[t]);"
+            yield "    const double *tail = state + D - TAIL;"
+            yield "    double remaining = sqrt(dot_n(tail, tail, TAIL));"
+            for k in range(128):
+                yield (f"    active[{k}] = condition(state, w_layers_1_first + {k} * D,"
+                       f" remaining, tail_norm[{k}]);")
             yield "    if (swap_probe.edit) edit_activation(active);"
         for k in range(128):
             yield (f"    if (active[{k}] > 0) contribute(change, active[{k}],"
@@ -285,11 +292,8 @@ def exact_maps(checkpoint):
     yield from properties(w["descriptors"][:96], "other")
     yield from properties(w["descriptors"][96:], "sound")
     yield "enum { TAIL = 8 };"
-    yield "static const Row tail_norm[2] = {"
-    for layer in range(2):
-        conditions = w[f"layers.{layer}.first"]
-        yield literals(np.linalg.norm(conditions[:, -8:], axis=1)) + ","
-    yield "};"
+    norms = np.linalg.norm(w["layers.1.first"][:, -8:], axis=1)
+    yield "static const Row tail_norm = " + literals(norms) + ";"
 
     def relation(prefix, name):
         # Each half is a sum of exactly D/2 paired directions.

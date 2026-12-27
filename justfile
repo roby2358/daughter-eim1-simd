@@ -61,7 +61,7 @@ cc-structure: transpile
     OPENBLAS_NUM_THREADS=1 python3 inspect_exact.py
 
 cc-verify: build
-    PYTHONPATH="build:test${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest test_exact test_stages test_simulations
+    PYTHONPATH="build:test${PYTHONPATH:+:$PYTHONPATH}" python3 -m unittest test_exact test_stages test_simulations test_relay
 
 cc-phonetics: transpile
     PYTHONPATH="build${PYTHONPATH:+:$PYTHONPATH}" OPENBLAS_NUM_THREADS=1 python3 phonetics.py

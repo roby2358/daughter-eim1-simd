@@ -54,19 +54,24 @@ static void contribute(Row change, double strength, const double *column) {
 
 /*@NEURONS@*/
 
-static void recall(int t, const Relation *relation, const Directions *map,
-                   const double *position) {
+static double recall(int t, const Relation *relation, const Directions *map,
+                   const double *position, int source, const double *replacement) {
     Row weights, pooled = {0};
     retrieve(weights, t, relation, context_history, position);
     softmax(weights, t + 1);
     for (int j = 0; j <= t; j++)
         for (int i = 0; i < D; i++)
             pooled[i] += weights[j] * context_history[j][i];
+    // Only /relay substitutes a value. All scores use the intact history.
+    if (replacement)
+        for (int i = 0; i < D; i++)
+            pooled[i] += weights[source] * (replacement[i] - context_history[source][i]);
     for (int k = 0; k < D; k++) {
         double response = dot(map->recognize[k], pooled) * map->strength[k];
         for (int i = 0; i < D; i++)
             add[t][i] += response * map->express[k][i];
     }
+    return weights[source];
 }
 
 // Preserve both vocabulary contributions for the /sound intervention.
@@ -79,6 +84,23 @@ static void score_groups(double *scores, int count, const double *query, int wid
         scores[g] = common;
         for (int j = offset[g]; j < offset[g + 1]; j++)
             scores[g] += query[properties[j].coordinate] * properties[j].delta;
+    }
+}
+
+// The same property lists serve both directions. Each input row asks
+// how much the character's associations and pronunciation contribute.
+static void compose_inputs(void) {
+    double associations[OTHER_GROUPS], pronunciation[SOUND_GROUPS];
+    for (int i = 0; i < D; i++) {
+        const double *row = w_input_meaning + i * D;
+        score_groups(associations, OTHER_GROUPS, row, 96,
+                     other_defaults, other_starts, other_properties);
+        score_groups(pronunciation, SOUND_GROUPS, row + 96, 32,
+                     sound_defaults, sound_starts, sound_properties);
+        for (int c = 0; c < V; c++)
+            embed[c][i] = w_input_word[i * V + c]
+                        + associations[other_membership[c]]
+                        + pronunciation[sound_membership[c]];
     }
 }
 
@@ -107,22 +129,80 @@ static void candidates(int t, double *votes) {
 #ifndef EXACT_CAPTURE
 #define EXACT_CAPTURE(row, count) ((void)0)
 #endif
-static void append_exact(int t) {
-    memcpy(x[t], embed[ids[t]], sizeof(Row));
-    clear_attention(t + 1, t);
-    table_head(t + 1, t, 0, w_position_0);
-    table_head(t + 1, t, 1, w_position_1);
-    for (int i = 0; i < D; i++)
-        x[t][i] += add[t][i];
-    EXACT_CAPTURE(x[t], D);
-    consequences_0(t);
-    EXACT_CAPTURE(x[t], D);
-    normalize(context_history[t], x[t]);
+// Keep each complete message and its source weights separately.
+typedef struct {
+    double weight[T];
+    Row message;
+} Reading;
 
-    // Keep the complete second-layer write available to the ex80 bridge.
+static void read_character(Reading *read, int t, const Exact *table, const double *position) {
+    int q = ids[t];
+    for (int j = 0; j <= t; j++) {
+        read->weight[j] = table->right[q][ids[j]] + position[t - j];
+        if (j)
+            read->weight[j] += table->left[q][ids[j - 1]];
+    }
+    softmax(read->weight, t + 1);
+    memset(read->message, 0, sizeof(Row));
+    for (int j = 0; j <= t; j++)
+        for (int i = 0; i < D; i++)
+            read->message[i] += read->weight[j] * table->values[ids[j]][i];
+}
+
+static void first_reads(int t, Reading *local, Reading *broad) {
+    read_character(local, t, &tables[0], w_position_0);
+    read_character(broad, t, &tables[1], w_position_1);
+    for (int i = 0; i < D; i++)
+        x[t][i] = embed[ids[t]][i] + (local->message[i] + broad->message[i]);
+}
+
+// Pull each FF0 test back through the linear value writes once.
+// Attention still determines how much evidence each source supplies.
+static Row direct_test[V], head_test[2][V];
+typedef struct { Row local, broad; double scale; } Evidence;
+static Evidence evidence, discrete_evidence;
+
+static void compile_tests(void) {
+    for (int c = 0; c < V; c++) {
+        linear(direct_test[c], w_layers_0_first, embed[c]);
+        for (int head = 0; head < 2; head++)
+            linear(head_test[head][c], w_layers_0_first, tables[head].values[c]);
+    }
+}
+
+static void collect_evidence(Row result, int t, int head, const Reading *read) {
+    memset(result, 0, sizeof(Row));
+    for (int j = 0; j <= t; j++)
+        for (int k = 0; k < D; k++)
+            result[k] += read->weight[j] * head_test[head][ids[j]][k];
+}
+
+static void activate_first(int t, Evidence *parts) {
+    const double *direct = direct_test[ids[t]];
+    parts->scale = rms_scale(x[t]);
+    for (int k = 0; k < D; k++) {
+        double total = direct[k] + parts->local[k] + parts->broad[k];
+        last_activation[0][k] = fmax(0, total / parts->scale);
+    }
+}
+
+static void consequences_0(int t, const Reading *local, const Reading *broad) {
+    collect_evidence(evidence.local, t, 0, local);
+    collect_evidence(evidence.broad, t, 1, broad);
+    activate_first(t, &evidence);
+    write_first(t);
+}
+
+static double second_reads(int t, int source, int route, const double *replacement) {
     clear_attention(t + 1, t);
-    recall(t, &relation_0, &directions_0, w_position_0);
-    recall(t, &relation_1, &directions_1, w_position_1);
+    double local = recall(t, &relation_0, &directions_0, w_position_0, source,
+                          route == 0 ? replacement : NULL);
+    double broad = recall(t, &relation_1, &directions_1, w_position_1, source,
+                          route == 1 ? replacement : NULL);
+    return route == 0 ? local : broad;
+}
+
+static void finish_exact(int t) {
     for (int i = 0; i < D; i++)
         x[t][i] += add[t][i];
     EXACT_CAPTURE(x[t], D);
@@ -133,12 +213,22 @@ static void append_exact(int t) {
     double votes[V + T];
     candidates(t, votes);
     EXACT_CAPTURE(votes, V + t + 1);
-    softmax(votes, V + t + 1);
-    copy_mass = 0;
-    for (int j = 0; j <= t; j++) {
-        votes[ids[j]] += votes[V + j];
-        copy_mass += votes[V + j];
-    }
-    for (int c = 0; c < V; c++)
-        lp[t][c] = log(votes[c]);
+    blend_copy(t, votes, votes + V, NULL);
+    EXACT_CAPTURE(&copy_mass, 1);
+}
+
+static void append_exact(int t) {
+    Reading local, broad;
+    first_reads(t, &local, &broad);
+    EXACT_CAPTURE(x[t], D);
+    consequences_0(t, &local, &broad);
+    EXACT_CAPTURE(direct_test[ids[t]], D);
+    EXACT_CAPTURE(evidence.local, D);
+    EXACT_CAPTURE(evidence.broad, D);
+    EXACT_CAPTURE(last_activation[0], D);
+    EXACT_CAPTURE(x[t], D);
+    normalize(context_history[t], x[t]);
+
+    second_reads(t, t, -1, NULL);
+    finish_exact(t);
 }

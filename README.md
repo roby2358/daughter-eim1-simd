@@ -1,6 +1,9 @@
 # Daughter EIM1 SIMD
 
-[The copyist](POEM.md) · An original poem for the simulator
+> We heard the whale begin a long, low song<br>
+> and marked the place she broke it off to breathe.<br>
+> We built a mouth that sang the whole song through.<br>
+> It took us longer to put back the breath.
 
 Run the EIM1 Daughter poetry model in C and inspect how it chooses
 the next Chinese character. One executable provides four modes.
@@ -10,7 +13,7 @@ the next Chinese character. One executable provides four modes.
 | `exact` | Full-precision [procedural reconstruction](#how-exact-works) with every value direction | 100.00% |
 | `corrected` | Exact recent reads, 16 character groups and rank-eight value corrections for older positions | 95.78% |
 | `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention, signed feed-forward routes and a rank-24 pointer | 94.02% |
-| `discrete` | The reduced operations plus explicit copy rules and a vocabulary correction | 86.33% |
+| `discrete` | Compiled FF0 evidence, rule-based copy locations, rank-24 copy share and vocabulary correction | 89.17% |
 
 Agreement counts matching top choices on [12,288 shared prefixes](#rebuild-the-comparison).
 All modes retain learned weights. The [discrete walkthrough](DISCRETE.md)
@@ -18,11 +21,24 @@ traces a prediction from character groups to candidate probabilities.
 [The intertwiner](INTERTWINER.md) explains the projection used by the
 two reduced modes.
 
+## Why C?
+
+Writing Daughter in procedural C lets us show which steps we understand.
+For example, we can separate how much probability Daughter gives to
+copying from how it divides that probability among earlier characters.
+We can then change one decision and measure what happens to the poem.
+
+The code also shows where our understanding ends. We can [trace the
+evidence that makes a neuron fire](#what-made-a-condition-fire) and
+still have no name for the idea it recognizes.
+
+[The copyist](POEM.md) · An original poem for the simulator
+
+## Try it
+
 The first build downloads the pinned step-400 checkpoint, vocabulary
 and Python implementation, verifies their hashes and generates C.
 The executable targets x86-64 Linux with AVX2.
-
-## Try it
 
 Install just, Python 3.9 or newer, curl and GCC or Clang. The transpiler
 uses NumPy for the full SVD. If NumPy is missing, the build uses uv to
@@ -84,11 +100,13 @@ Run `just repl` and try these commands.
 
 ```text
 /ff 今夜我
+/unit 0 5 今夜我
 /unit 1 58 今夜我
 /swap 今夜我
 /groups uniform
 /groups
 /sound 君同與，年
+/relay 春風夜。月
 /descriptors 琴
 /descriptors 26
 /ledger 我愛你，你愛
@@ -148,9 +166,18 @@ Follow one character through [append_exact](exact.c.in). The procedure
 evaluates the learned relationships directly. It keeps all 128 directions
 per second-layer head. Its numbers still come from the checkpoint.
 
+At startup, `compose_inputs` builds every character from its identity,
+associations (coordinates 0–95) and sound (96–127). All modes use these
+inputs. Each row of the learned input projection scores the same property
+lists as the exact decoder, with its own weights. Associations can include
+grammar and familiar word pairings. The two blocks are useful experimental
+handles and neither has a guaranteed exclusive function.
+
 1. **Look up the first two heads.** [Character tables](rules.c.in) hold
    the two halves of each pair score and each character's complete value
    write. A preceding key contributes zero at the start of a sequence.
+   `first_reads` collects the local and broad messages separately before
+   adding both to the input. Both heads can read the whole visible prefix.
 2. **Apply the active conditions.** Both feed-forward stages test 128
    learned directions against the normalized state. Each positive response
    adds its strength times that unit's output column to the residual.
@@ -167,8 +194,9 @@ per second-layer head. Its numbers still come from the checkpoint.
 5. **Let characters and copy positions compete.** Each vocabulary score
    adds a character identity match, a descriptor match and a fixed
    character bias. The pointer evaluates its own two relations on final states.
-   One softmax covers both sets of votes. Add every copy vote to the
-   character at that position, including repeated occurrences.
+   Normalize vocabulary and pointer scores separately, combine repeated
+   positions for each character, then blend the two distributions using
+   their original total masses.
 
 The [ex80l study](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80l)
 explores truncation. This path uses the full algebraic factorization.
@@ -209,14 +237,82 @@ Each of the six split relations in the second layer and
 pointer uses all 64 original paired directions. This avoids storing six
 additional dense 128 × 128 matrices.
 
-**Conditional writes.** The transpiler emits a condition and a guarded
-write for each of 256 neurons. After 120 coordinates the partial sum plus
-the product of the two remaining vector norms bounds the full dot product
-from above by Cauchy–Schwarz. If that bound is below −1e−10, the ReLU
-output is zero and the last eight products can be skipped. The test
-binary independently finishes every skipped dot product in the stage
-test. All 62,178 early exits in that test produced zero after ReLU.
-All vocabulary and copy candidates still enter the joint softmax.
+**Conditional writes.** The transpiler emits a guarded write for each of
+256 neurons. FF0 gathers evidence as described below. In FF1, after 120
+coordinates the partial sum plus the product of the remaining vector
+norms bounds the dot product from above by Cauchy–Schwarz. If the bound
+is below −1e−10, the ReLU output is zero and the last eight products can
+be skipped. The stage test independently checked all 40,075 early
+exits in its FF1 sample and found no positive activations among them.
+
+### What made a condition fire?
+
+Try `/unit 0 5 今夜我`. At the final 我, exact FF0 unit 5 reports
+
+| Contribution | Before normalization |
+|---|---:|
+| Character | −0.04226253 |
+| Local head | +0.02624571 |
+| Broad head | +0.01745376 |
+
+Either head alone leaves the sum negative. Together they push it above
+zero. Dividing by the shared RMS scale 0.13930371 and applying ReLU gives
+an activation of 0.01031511. This explains the threshold crossing for
+this prompt. It leaves the linguistic role of unit 5 open.
+
+The adjacent discrete row uses the same character term. Its local head
+contributes +0.03147211 and its broad head +0.00313741. Their sum falls
+short of the threshold and unit 5 stays silent. This comparison isolates
+a change in activation. Other units may compensate in the final result.
+
+At startup, `compile_tests` projects each embedding and each head's
+character value onto every FF0 condition. At inference, `collect_evidence`
+weights the stored projections by the head's actual attention. This
+works because projection distributes over addition. The denominator
+still comes from the complete residual. The three signed terms share
+that denominator and only their sum passes through ReLU.
+
+### How much does Daughter copy?
+
+Try `/ablate 今夜我` and read the exact row. The copy percentage is the
+total probability assigned to positions. A character in the prompt can
+also receive a vocabulary vote.
+
+Let G and C be the sums of exponentiated vocabulary and pointer scores.
+The simulator computes their logarithms with a stable maximum shift.
+It softmaxes the two log totals to obtain the vocabulary share G/(G+C)
+and the copy share C/(G+C). For each character, `blend_copy` combines
+the conditional vocabulary probability and the sum of conditional
+pointer probabilities at matching positions using these shares.
+
+This recovers the checkpoint's joint softmax algebraically. There is no
+additional learned gate. The stage test compares the copy share with
+the original pointer mass, including prompts with repeated characters.
+
+## What travels through a full stop?
+
+Try `/relay 春風夜。月`. The last three characters are A (夜, night),
+B (。) and C (月, moon). Earlier characters still provide context.
+The command uses exact inference in every mode.
+
+1. At B, subtract the weighted value from A in one first-layer head.
+   Leave attention weights alone. Recompute B's first feed-forward response.
+2. At C, let one second-layer head read the changed value of B. Keep
+   its attention weights, all other values and the direct read of A intact.
+3. Recompute the final feed-forward stage and the vocabulary and pointer
+   votes at C. Compare the next-character distribution with the intact one.
+
+Each row names one pair of heads. A→B and B→C give the original attention
+weights. TV measures the probability mass redistributed. The last column
+shows the largest individual change, measured as patched minus intact.
+For local → local in this example, TV is 0.01694 and 影 (shadow) gains
+0.00905, about 0.91 percentage points. A full stop can carry information.
+
+This intervention removes a whole message. It cannot distinguish sound
+from meaning. The [paired descriptor study](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80p)
+held sound fixed and tested a different intervention. Its strongest
+association effect came from the first broad head. The specific local
+relay remained uncertain in poem windows.
 
 ## Does sound influence the next character?
 
@@ -293,9 +389,9 @@ Use `just poem "今夜的月" exact` for the checkpoint path. Run
 prediction, probability and total variation distance from exact mode.
 The comparison runs before temperature and unknown-character filtering.
 
-All modes use residual additions, positional biases and a shared
-normalization for vocabulary and copy scores. Exact and corrected use
-dense feed-forward matrices. Intertwined and discrete use signed routes.
+All modes use residual additions and positional biases. Intertwined uses
+signed routes for all four feed-forward products. Discrete compiles FF0
+recognition into evidence tables and retains signed routes for the other three.
 
 ### Which reads stay exact?
 
@@ -325,23 +421,21 @@ the unknown token. See [the measurements](INTERTWINER.md#copy-strength).
 ## Separate pointer and decoder changes
 
 Enter `/ablate 夢裏我還有多` or run `./build/daughter --ablate "夢裏我還有多"`.
-The exact model favors 年 at 26.22%. These four runs hold attention
-and both signed feed-forward networks fixed.
+The exact model favors 年 at 26.22%. The evidence row
+switches from intertwined to the compiled FF0 tests. The final four
+rows keep those tests fixed while varying pointer and decoder rules.
 
-| Configuration | Copy scores | Vocabulary correction | Top choice | TV from exact | Copy mass |
+| Configuration | Copy locations | Vocabulary correction | Top choice | TV from exact | Copy mass |
 |---|---|---|---:|---:|---:|
 | intertwined | Rank 24 | Off | 少 28.31% | 0.1593 | 0.89% |
-| pointer | Rules | Off | 少 28.36% | 0.1595 | 0.70% |
-| decoder | Rank 24 | On | 少 24.47% | 0.1319 | 0.96% |
-| discrete | Rules | On | 少 24.52% | 0.1326 | 0.76% |
+| evidence | Rank 24 | Off | 少 28.42% | 0.1604 | 0.89% |
+| pointer | Rules | Off | 少 28.42% | 0.1605 | 0.89% |
+| decoder | Rank 24 | On | 少 24.56% | 0.1342 | 0.97% |
+| discrete | Rules | On | 少 24.56% | 0.1347 | 0.97% |
 
-For this prefix the vocabulary correction brings the distribution
-closer to Daughter while leaving the top choice unchanged.
-
-Copy mass sums the probabilities of source positions before duplicate
-characters are merged. Vocabulary mass is the remainder. A character
-can receive probability from both paths. They share a softmax, so
-changing vocabulary scores alone can move the copy mass too.
+On ordinary steps the rank-24 pointer sets the total copy share against
+the vocabulary. Switching to the rules redistributes that share over
+positions. Changing vocabulary scores can change the share itself.
 
 ## Calibration
 
@@ -368,8 +462,9 @@ model on the same 768 calibration sequences. Each table estimates the
 remaining error from the previous rules after removing position bias.
 During generation the program adds table entries for character matches,
 groups, up to three characters of matching history, pair exceptions and
-distance. It adds back position bias and pools probability across repeated
-characters. After three or more identical consecutive tokens, discrete
+distance. It adds back position bias, normalizes over positions and pools
+repeated occurrences by character. The paired pointer supplies the total
+copy share using its own scores against the corrected vocabulary. After three or more identical consecutive tokens, discrete
 mode switches to the learned pointer for the current prediction. It
 uses the approximate final states and keeps the vocabulary correction.
 A different token immediately restores the rules. Try `/inspect 月月月`
@@ -411,7 +506,16 @@ with equal counts of every token across the batch (seed 8142).
 | `exact` | 100% | 0 | 100% |
 | `corrected` | 95.78% | 518 | 96.29% |
 | `intertwined` | 94.02% | 735 | 93.07% |
-| `discrete` | 86.33% | 1,680 | 89.88% |
+| `discrete` | 89.17% | 1,331 | 90.82% |
+
+Splitting the copy decision raised discrete poem agreement from 86.33%
+to 89.12%. Compiling FF0 recognition added six correct choices. Mean
+total variation from Daughter fell from 0.09090 to 0.07207 overall.
+We used these prefixes to compare alternatives. On 96 fresh sequences
+(seed 9173), agreement rose from 5,307 to 5,497 of 6,144 positions
+and mean TV fell from 0.08828 to 0.07114. Run
+`DAUGHTER_COMPARE=/path/to/previous/daughter just test` to repeat that
+comparison against a saved build.
 
 Corrected has the best poem agreement among approximations. Intertwined
 is the default so you can study the projection and signed routes while
@@ -431,7 +535,7 @@ The ordinary REPL uses its own random generator.
 | `exact` | 0 | None |
 | `corrected` | 1,084 | 6.5 |
 | `intertwined` | 1,055 | 12 |
-| `discrete` | 1,276 | 3 |
+| `discrete` | 1,202 | 5 |
 
 Positions start at one and exclude the opening. A single insertion can
 shift many later comparisons. The median excludes identical sequences.
@@ -475,7 +579,7 @@ cc -O2 -mavx2 -ffp-contract=off daughter.c repl.c -lm -o daughter
 
 The generated program uses four double-precision lanes for dot products.
 It follows the reference's two layers, paired-character keys, residual
-updates and joint softmax over vocabulary and copy positions. Generation computes the prompt once,
+updates and competition between vocabulary and copy positions. Generation computes the prompt once,
 then processes each new position using cached keys, values and clause
 cues where needed. After 128 characters it retains the last 64, appends
 the next character and rebuilds that window. A fresh prompt also starts

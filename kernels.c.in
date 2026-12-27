@@ -47,13 +47,18 @@ static void linear(double *out, const double *matrix, const double *in) {
         out[i] = dot(matrix + i * D, in);
 }
 
+static double rms_scale(const double *in) {
+    return sqrt(dot(in, in) / D + 1e-6);
+}
+
 static void normalize(double *out, const double *in) {
-    double scale = sqrt(dot(in, in) / D + 1e-6);
+    double scale = rms_scale(in);
     for (int i = 0; i < D; i++)
         out[i] = in[i] / scale;
 }
 
-static void softmax(double *a, int n) {
+// Normalize in place and return the log partition for comparing two pools.
+static double distribution(double *a, int n) {
     double max = a[0], total = 0;
     for (int i = 1; i < n; i++)
         if (a[i] > max)
@@ -62,6 +67,11 @@ static void softmax(double *a, int n) {
         total += (a[i] = exp(a[i] - max));
     for (int i = 0; i < n; i++)
         a[i] /= total;
+    return max + log(total);
+}
+
+static void softmax(double *a, int n) {
+    (void)distribution(a, n);
 }
 
 static void embeddings(Row *table, const double *word, const double *meaning,
@@ -229,8 +239,24 @@ static void layers(int n, int begin) {
 }
 
 /*@POINTER@*/
-/*@PROCEDURE@*/
+// Factor the joint softmax into two conditional distributions and a
+// continuous choice between their total masses. Repeated positions add.
+static void blend_copy(int t, double *generate, double *copy, double *gate) {
+    double mass[2];
+    mass[0] = distribution(generate, V);
+    mass[1] = distribution(copy, t + 1);
+    if (gate) mass[1] = distribution(gate, t + 1);
+    softmax(mass, 2);
+    copy_mass = mass[1];
+    double history[V] = {0};
+    for (int j = 0; j <= t; j++)
+        history[ids[j]] += copy[j];
+    for (int c = 0; c < V; c++)
+        lp[t][c] = log(mass[0] * generate[c] + copy_mass * history[c]);
+}
+
 /*@EXACT@*/
+/*@PROCEDURE@*/
 
 static void forward_range(int n, int begin, int flags) {
     if (mode == EXACT && !flags) {
@@ -239,9 +265,9 @@ static void forward_range(int n, int begin, int flags) {
         return;
     }
     /*@CALIBRATE@*/
-    if (mode == DISCRETE && flags == BOTH_RULES) {
+    if (mode == DISCRETE) {
         for (int t = begin; t < n; t++)
-            append_discrete(t);
+            append_discrete(t, flags);
         return;
     }
     layers(n, begin);
@@ -308,6 +334,8 @@ void daughter_init(void) {
     initialized = 1;
     compile_positions();
     /*@INIT@*/
+    compile_tests();
+    compile_group_tests();
     compile_routes(&routes[0][0], w_layers_0_first, 0);
     compile_routes(&routes[0][1], w_layers_0_second, 1);
     compile_routes(&routes[1][0], w_layers_1_first, 0);
@@ -367,7 +395,7 @@ void daughter_compare(const char *prompt, FILE *out) {
 /*@AXES@*/
 
 void daughter_ablate(const char *prompt, FILE *out) {
-    static const char *const names[] = {"intertwined", "pointer", "decoder", "discrete"};
+    static const char *const names[] = {"evidence", "pointer", "decoder", "discrete"};
     int save = mode, n = encode(prompt, 0);
     if (!n)
         return;
@@ -375,8 +403,11 @@ void daughter_ablate(const char *prompt, FILE *out) {
     mode = EXACT;
     forward(n, 0);
     report(out, "exact", n - 1, ref, 1);
+    mode = INTERTWINED;
+    forward(n, 0);
+    report(out, "intertwined", n - 1, ref, 1);
+    mode = DISCRETE;
     for (int flags = 0; flags <= BOTH_RULES; flags++) {
-        mode = flags == BOTH_RULES ? DISCRETE : INTERTWINED;
         forward_range(n, 0, flags);
         report(out, names[flags], n - 1, ref, 1);
     }
@@ -504,6 +535,14 @@ void daughter_unit(const char *prompt, FILE *out, int layer, int unit) {
         return;
     Row original[2];
     read_activations(n, original);
+    if (layer == 0) {
+        const Evidence *parts[] = {&evidence, &discrete_evidence};
+        for (int i = 0; i < 2; i++)
+            fprintf(out, "+ %s FF0 evidence   character %+.8f   local %+.8f   broad %+.8f"
+                         "   RMS %.8f   activation %.8f\n", i ? "Discrete" : "Exact",
+                    direct_test[ids[n - 1]][unit], parts[i]->local[unit], parts[i]->broad[unit],
+                    parts[i]->scale, i ? last_activation[0][unit] : original[0][unit]);
+    }
     int neighbors[6];
     double cosine[6];
     neighborhood(layer, unit, neighbors, cosine);
@@ -684,4 +723,61 @@ void daughter_sound(const char *prompt, FILE *out) {
                     w_bias[c], 100 * reference[c], 100 * without[c]);
         }
     }
+}
+
+// Remove only A's weighted message to B. Recompute B's first feed-forward
+// response without changing the history used to score either second head.
+static double relay_value(int b, int head, Row value) {
+    Reading reads[2];
+    first_reads(b, &reads[0], &reads[1]);
+    double a = reads[head].weight[b - 1];
+    for (int i = 0; i < D; i++)
+        x[b][i] -= a * tables[head].values[ids[b - 1]][i];
+    reads[head].weight[b - 1] = 0;
+    consequences_0(b, &reads[0], &reads[1]);
+    normalize(value, x[b]);
+    return a;
+}
+
+void daughter_relay(const char *prompt, FILE *out) {
+    int n = encode(prompt, 0);
+    if (n < 3 || (n == 3 && ids[0] == 0)) {
+        fputs("+ Use /relay with at least three characters.\n", out);
+        return;
+    }
+    int saved = mode, t = n - 1, b = t - 1;
+    mode = EXACT;
+    forward(n, 0);
+    double baseline[V];
+    for (int c = 0; c < V; c++)
+        baseline[c] = exp(lp[t][c]);
+    fprintf(out, "+ Exact relay %s -> %s -> %s. Delta = patched minus intact probability.\n",
+            display(ids[b - 1]), display(ids[b]), display(ids[t]));
+    fputs("+ First Second   A->B         B->C         TV           Largest delta\n", out);
+    const char *names[] = {"local", "broad"};
+    for (int first = 0; first < 2; first++) {
+        Row changed;
+        double a = relay_value(b, first, changed);
+        for (int second = 0; second < 2; second++) {
+            Reading local, broad;
+            first_reads(t, &local, &broad);
+            consequences_0(t, &local, &broad);
+            double w = second_reads(t, b, second, changed);
+            finish_exact(t);
+            double tv = 0, largest = 0;
+            int best = 0;
+            for (int c = 0; c < V; c++) {
+                double delta = exp(lp[t][c]) - baseline[c];
+                tv += fabs(delta);
+                if (fabs(delta) > fabs(largest)) {
+                    best = c;
+                    largest = delta;
+                }
+            }
+            fprintf(out, "+ %s %s  %.10f %.10f %.10f %s %+.10f\n",
+                    names[first], names[second], a, w, tv / 2, display(best), largest);
+        }
+    }
+    forward(n, 0);
+    mode = saved;
 }

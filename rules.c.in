@@ -84,50 +84,60 @@ static void compile_head(int index, const double *q, const double *key, const do
     }
 }
 
-static void table_head(int n, int begin, int index, const double *pos) {
+typedef struct {
+    double weight[T], correction[VALUE_RANK];
+} Sources;
+
+static int recent_value(int t, int j) { return t - j < (t + 1) / 4; }
+
+static void table_read(Row message, int t, int index, const double *pos, Sources *sources) {
     const Exact *e = &tables[index];
     const Means *m = &means[index];
     // Only decoder calibration uses fixed exception masks.
     const int calibrating = uses_calibration_lookup();
     const int factored = mode != EXACT && !calibrating;
-    for (int t = begin; t < n; t++) {
-        int q = ids[t];
-        // The current half at j is followed by its preceding half at j+1.
-        // Use the newest quarter of each pool, relative to this causal prefix.
-        const int key_slots = (2*t + 1) / 4;
-        const int value_slots = (t + 1) / 4;
-        double a[T];
-        for (int j = 0; j <= t; j++) {
-            int c = ids[j], r = rule(q, c);
-            int literal = mode == EXACT || (calibrating ? pair_exception[0][q * V + c]
-                                                    : 2*(t-j) < key_slots);
-            a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t - j];
-            if (j) {
-                int prev = ids[j - 1];
-                int direct = mode == EXACT || (calibrating ? pair_exception[0][q * V + prev]
-                                                       : 2*(t-j)+1 < key_slots);
-                a[j] += direct ? e->left[q][prev] : m->left[rule(q, prev)];
-            }
+    int q = ids[t];
+    // The current half at j is followed by its preceding half at j+1.
+    // Use the newest quarter of each pool, relative to this causal prefix.
+    const int key_slots = (2*t + 1) / 4;
+    double *a = sources->weight;
+    for (int j = 0; j <= t; j++) {
+        int c = ids[j], r = rule(q, c);
+        int literal = mode == EXACT || (calibrating ? pair_exception[0][q * V + c]
+                                                : 2*(t-j) < key_slots);
+        a[j] = (literal ? e->right[q][c] : m->right[r]) + pos[t - j];
+        if (j) {
+            int prev = ids[j - 1];
+            int direct = mode == EXACT || (calibrating ? pair_exception[0][q * V + prev]
+                                                   : 2*(t-j)+1 < key_slots);
+            a[j] += direct ? e->left[q][prev] : m->left[rule(q, prev)];
         }
-        softmax(a, t + 1);
-        // Linearity lets us expand a single weighted code per query.
-        double mix[VALUE_RANK] = {0};
-        for (int j = 0; j <= t; j++) {
-            int c = ids[j];
-            int literal = mode == EXACT || (calibrating ? calibration_value_exception[0][c]
-                                                    : t-j < value_slots);
-            const double *row = literal ? e->values[c] : m->values[labels[0][c]];
-            for (int i = 0; i < D; i++)
-                add[t][i] += a[j] * row[i];
-            if (factored && !literal)
-                for (int k = 0; k < VALUE_RANK; k++)
-                    mix[k] += a[j] * m->code[c][k];
-        }
-        if (factored)
-            for (int k = 0; k < VALUE_RANK; k++)
-                for (int i = 0; i < D; i++)
-                    add[t][i] += mix[k] * value_basis[index][k][i];
     }
+    softmax(a, t + 1);
+    // Linearity lets us expand a single weighted code per query.
+    double *mix = sources->correction;
+    memset(mix, 0, sizeof sources->correction);
+    for (int j = 0; j <= t; j++) {
+        int c = ids[j];
+        int literal = mode == EXACT || (calibrating ? calibration_value_exception[0][c]
+                                                : recent_value(t, j));
+        const double *row = literal ? e->values[c] : m->values[labels[0][c]];
+        for (int i = 0; i < D; i++)
+            message[i] += a[j] * row[i];
+        if (factored && !literal)
+            for (int k = 0; k < VALUE_RANK; k++)
+                mix[k] += a[j] * m->code[c][k];
+    }
+    if (factored)
+        for (int k = 0; k < VALUE_RANK; k++)
+            for (int i = 0; i < D; i++)
+                message[i] += mix[k] * value_basis[index][k][i];
+}
+
+static void table_head(int n, int begin, int index, const double *pos) {
+    Sources sources;
+    for (int t = begin; t < n; t++)
+        table_read(add[t], t, index, pos, &sources);
 }
 
 int daughter_mode(const char *name) {
