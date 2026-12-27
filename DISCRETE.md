@@ -297,7 +297,7 @@ Run `just notebook` to inspect differences across the cached passages.
 
 | Mode | Layer 0 heads | Layer 1 heads | Pointer and decoder | Agreement with Daughter |
 |---|---|---|---|---:|
-| `exact` | Exact pair tables | Original projections | Original | 100.00% |
+| `exact` | Exact pair tables | [Full split relations and 128 value directions](README.md#how-exact-works) | Full split relations | 100.00% |
 | `corrected` | Recent exact, older grouped + rank 8 | Original projections | Original | 95.78% |
 | `intertwined` | Recent exact, older grouped + rank 8 | Signed rank 64 | [Rank 24](INTERTWINER.md#paired-pointer) | 94.02% |
 | `discrete` | Recent exact, older grouped + rank 8 | Signed rank 64 | Copy rules and decoder correction | 86.33% |

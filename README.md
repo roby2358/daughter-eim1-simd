@@ -7,7 +7,7 @@ the next Chinese character. One executable provides four modes.
 
 | Mode | What it computes | Agreement with Daughter |
 |---|---|---:|
-| `exact` | Original weights with precomputed first-layer pair scores | 100.00% |
+| `exact` | Full-precision [procedural reconstruction](#how-exact-works) with every value direction | 100.00% |
 | `corrected` | Exact recent reads, 16 character groups and rank-eight value corrections for older positions | 95.78% |
 | `intertwined` (default) | Corrected first-layer attention, rank-64 second-layer attention, signed feed-forward routes and a rank-24 pointer | 94.02% |
 | `discrete` | The reduced operations plus explicit copy rules and a vocabulary correction | 86.33% |
@@ -24,7 +24,9 @@ The executable targets x86-64 Linux with AVX2.
 
 ## Try it
 
-Install just, Python 3.9 or newer, curl and GCC or Clang. If cc is unavailable,
+Install just, Python 3.9 or newer, curl and GCC or Clang. The transpiler
+uses NumPy for the full SVD. If NumPy is missing, the build uses uv to
+provide it in an isolated environment. If cc is unavailable,
 the build uses uv to run Zig's C compiler.
 
 ```sh
@@ -138,6 +140,39 @@ similar behavior and can mix several meanings.
   used by the first layer in the default simulation. Four singleton
   groups remain, including 我 and 愛. The largest groups combine many
   rare characters. Exact mode also displays this partition for reference.
+
+## How exact works
+
+Follow one character through [append_exact](exact.c.in). The procedure
+evaluates the learned relationships directly. It keeps all 128 directions
+per second-layer head. Its numbers still come from the checkpoint.
+
+1. **Look up the first two heads.** [Character tables](rules.c.in) hold
+   the two halves of each pair score and each character's complete value
+   write. A preceding key contributes zero at the start of a sequence.
+2. **Apply the active conditions.** Both feed-forward stages test 128
+   learned directions against the normalized state. Each positive response
+   adds its strength times that unit's output column to the residual.
+3. **Retrieve from context.** For each second-layer head, compile two
+   relations from the previous and current halves of the key and query
+   matrices. Score each earlier position and the current one, add the
+   positional bias and normalize. Both heads read the same pre-layer states.
+4. **Express the retrieved state.** Pool the states using those weights.
+   The transpiler factors the full value-to-output product as
+   `W_output W_value = U Σ Vᵀ` in column-vector notation. Each right singular vector
+   recognizes a direction in the pooled state. Multiply its response by
+   the singular value and add it along the paired left singular vector.
+   The second feed-forward stage then applies its active conditions.
+5. **Let characters and copy positions compete.** Each vocabulary score
+   adds a character identity match, a descriptor match and a position
+   bias. The pointer evaluates its own two relations on final states.
+   One softmax covers both sets of votes. Add every copy vote to the
+   character at that position, including repeated occurrences.
+
+The [ex80l study](https://github.com/roby2358/agi2/tree/main/poyaysis/ex80/ex80l)
+explores truncation. This path uses the full algebraic factorization.
+Reordering floating-point operations can change the last few digits.
+The singular directions have no assigned linguistic labels.
 
 ## Inspect recognition and expression
 
@@ -317,9 +352,15 @@ These counts depend on the sampled openings and draws.
 
 These results measure fidelity to Daughter. They do not assess poetic quality.
 
-On a separate set of 803 test positions, `exact` matched the reference
-top choice throughout. The largest absolute log probability difference
-was 7.11 × 10⁻¹⁵ across all 384 characters.
+The procedural `exact` path matched every reference winner on all three
+sets. We measured the largest absolute log probability difference across
+all 384 characters at every position in each set.
+
+| Input | Positions | Different winners | Maximum absolute log probability error |
+|---|---:|---:|---:|
+| Shared poems | 12,288 | 0 | 1.60 × 10⁻¹⁴ |
+| Balanced control | 3,072 | 0 | 1.15 × 10⁻¹⁴ |
+| Edge cases and window shifts | 803 | 0 | 8.88 × 10⁻¹⁵ |
 
 ## Implementation and tests
 
@@ -332,7 +373,8 @@ There is no binary payload or checkpoint reader in the generated code.
 
 The transpiler specializes this version of Daughter. The operation
 implementations live in [kernels.c.in](kernels.c.in), including the
-four-lane SIMD dot product. The Python pass emits the call sequence.
+four-lane SIMD dot product. The Python pass emits the shared call sequences and compiles the relations
+and full value factors used by [exact.c.in](exact.c.in).
 Changing the network architecture may require changes to both.
 
 After transpilation you can copy just the generated pair and `repl.c`
@@ -354,7 +396,11 @@ width divisible by eight so each key half fills whole four-double vectors. [repl
 
 With torch and safetensors plus NumPy installed in your Python environment, run
 `just test`. This runs the pinned reference implementation and checks
-all 384 log probabilities at 803 positions with absolute tolerance 1e-10.
+all 384 log probabilities and all winners on the 803 edge-case positions
+and 15,360 shared positions with absolute tolerance 1e-12 on log probabilities.
+A separate test compares residuals after each attention and feed-forward
+stage plus vocabulary and pointer logits against the checkpoint. The
+sampling test replays all 32 cached continuations with identical noise.
 The tests compare corrected and intertwined modes against Python,
 check discrete predictions against the shared cache, and exercise
 window rollover, causality, normalization and paired sampling.

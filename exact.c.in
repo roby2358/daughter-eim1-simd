@@ -1,0 +1,119 @@
+// One causal position at a time. The two histories must stay separate:
+// ordinary heads read states before layer 1, the pointer reads final states.
+typedef struct {
+    Row previous[D], current[D];
+} Relation;
+typedef struct {
+    Row recognize[D], express[D];
+    Row strength;
+} Directions;
+/*@EXACT_MAPS@*/
+static Row context_history[T];  // h holds the final normalized states.
+
+static void retrieve(double *scores, int t, const Relation *relation,
+                     const Row *history, const double *position) {
+    Row prev, curr;
+    for (int i = 0; i < D; i++) {
+        prev[i] = dot(relation->previous[i], history[t]);
+        curr[i] = dot(relation->current[i], history[t]);
+    }
+    for (int j = 0; j <= t; j++) {
+        double match = dot(curr, history[j]);
+        if (j)
+            match += dot(prev, history[j - 1]);
+        scores[j] = match / sqrt(D) + position[t * T + j];
+    }
+}
+
+// A positive condition contributes its learned consequence to the state.
+static void consequences(int t, int layer, const double *conditions, const double *effects) {
+    Row state, change = {0};
+    double *active = last_activation[layer];
+    normalize(state, x[t]);
+    for (int k = 0; k < D; k++)
+        active[k] = fmax(0, dot(state, conditions + k * D));
+    if (layer && swap_probe.edit)
+        edit_activation(active);
+    for (int k = 0; k < D; k++) {
+        if (!active[k])
+            continue;
+        for (int i = 0; i < D; i++)
+            change[i] += active[k] * effects[i * D + k];
+    }
+    if (layer && swap_probe.edit)
+        edit_write(change, active, effects);
+    for (int i = 0; i < D; i++)
+        x[t][i] += change[i];
+}
+
+static void recall(int t, const Relation *relation, const Directions *map,
+                   const double *position) {
+    Row weights, pooled = {0};
+    retrieve(weights, t, relation, context_history, position);
+    softmax(weights, t + 1);
+    for (int j = 0; j <= t; j++)
+        for (int i = 0; i < D; i++)
+            pooled[i] += weights[j] * context_history[j][i];
+    for (int k = 0; k < D; k++) {
+        double response = dot(map->recognize[k], pooled) * map->strength[k];
+        for (int i = 0; i < D; i++)
+            add[t][i] += response * map->express[k][i];
+    }
+}
+
+static void candidates(int t, double *votes) {
+    Row description = {0};
+    const double *state = h[t];
+    for (int i = 0; i < D; i++)
+        for (int k = 0; k < D; k++)
+            description[k] += state[i] * w_output_meaning[i * D + k];
+    for (int c = 0; c < V; c++) {
+        double identity = 0, meaning = 0;
+        for (int k = 0; k < D; k++) {
+            identity += state[k] * w_output_word[k * V + c];
+            meaning += description[k] * w_descriptors[k * V + c];
+        }
+        votes[c] = identity + meaning + w_bias[t * V + c];
+    }
+    retrieve(votes + V, t, &copy_relation, h, w_position_2);
+}
+
+// The independent test harness records residuals and pre-softmax votes.
+#ifndef EXACT_CAPTURE
+#define EXACT_CAPTURE(row, count) ((void)0)
+#endif
+static void append_exact(int t) {
+    memcpy(x[t], embed[ids[t]], sizeof(Row));
+    clear_attention(t + 1, t);
+    table_head(t + 1, t, 0, w_position_0);
+    table_head(t + 1, t, 1, w_position_1);
+    for (int i = 0; i < D; i++)
+        x[t][i] += add[t][i];
+    EXACT_CAPTURE(x[t], D);
+    consequences(t, 0, w_layers_0_first, w_layers_0_second);
+    EXACT_CAPTURE(x[t], D);
+    normalize(context_history[t], x[t]);
+
+    // Keep the complete second-layer write available to the ex80 bridge.
+    clear_attention(t + 1, t);
+    recall(t, &relation_0, &directions_0, w_position_0);
+    recall(t, &relation_1, &directions_1, w_position_1);
+    for (int i = 0; i < D; i++)
+        x[t][i] += add[t][i];
+    EXACT_CAPTURE(x[t], D);
+    consequences(t, 1, w_layers_1_first, w_layers_1_second);
+    EXACT_CAPTURE(x[t], D);
+    normalize(h[t], x[t]);
+
+    double votes[V + T];
+    candidates(t, votes);
+    EXACT_CAPTURE(votes, V + t + 1);
+    softmax(votes, V + t + 1);
+    copy_mass = 0;
+    for (int j = 0; j <= t; j++) {
+        votes[ids[j]] += votes[V + j];
+        copy_mass += votes[V + j];
+    }
+    for (int c = 0; c < V; c++)
+        lp[t][c] = log(votes[c]);
+}

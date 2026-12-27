@@ -203,6 +203,42 @@ def rules():
     return Path("rules.c.in").read_text().replace("/*@GROUPS@*/", "\n".join(lines))
 
 
+def exact_maps(checkpoint):
+    """Compile full split-key relations and retain every value direction."""
+    import numpy as np
+
+    offset = 8 + int.from_bytes(checkpoint[:8], "little")
+    header = json.loads(checkpoint[8:offset])
+
+    def tensor(name):
+        start, end = header[name]["data_offsets"]
+        data = checkpoint[offset + start:offset + end]
+        return np.frombuffer(data, dtype="<f4").astype(np.float64).reshape(128, 128)
+
+    def literals(a):
+        if a.ndim == 1:
+            return "{" + ", ".join(x.hex() for x in a) + "}"
+        return "{\n" + ",\n".join(map(literals, a)) + "}"
+
+    def relation(prefix, name):
+        q, k = tensor(prefix + ".q"), tensor(prefix + ".k")
+        # Stored as key-coordinate rows, acting on the current query state.
+        previous = k[:64].T @ q[:64]
+        current = k[64:].T @ q[64:]
+        return f"static const Relation {name} = {{{literals(previous)}, {literals(current)}}};"
+
+    for i in range(2):
+        prefix = f"layers.1.heads.{i}"
+        yield relation(prefix, f"relation_{i}")
+        op = tensor(prefix + ".o") @ tensor(prefix + ".v")
+        u, s, vt = np.linalg.svd(op)
+        if not np.allclose((u * s) @ vt, op, rtol=0, atol=1e-12):
+            raise ValueError(f"Value reconstruction failed for {prefix}")
+        yield (f"static const Directions directions_{i} = "
+               f"{{{literals(vt)}, {literals(u.T)}, {literals(s)}}};")
+    yield relation("pointer", "copy_relation")
+
+
 def main():
     config = json.loads(fetch("config.json"))
     calls = lower(fetch("daughter.py"), config["config"])
@@ -220,6 +256,9 @@ def main():
     template = template.replace("/*@POINTER@*/", Path("pointer.c.in").read_text())
     template = template.replace("/*@PROCEDURE@*/", Path("procedure.c.in").read_text())
     template = template.replace("/*@AXES@*/", Path("axes.c.in").read_text())
+    exact = Path("exact.c.in").read_text()
+    template = template.replace("/*@EXACT@*/", exact.replace(
+        "/*@EXACT_MAPS@*/", "\n".join(exact_maps(checkpoint))))
     projection = json.loads(Path("projection.json").read_text())
     basis = projection["basis"] + [projection["offset"]]
     if len(basis) != 65 or any(len(row) != 128 for row in basis + [projection["restore"]]):

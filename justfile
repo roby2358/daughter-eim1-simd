@@ -12,7 +12,14 @@ build: transpile
     fi
 
 transpile:
-    python3 transpile.py
+    #!/bin/sh
+    set -eu
+    export OPENBLAS_NUM_THREADS=1
+    if python3 -c 'import numpy' 2>/dev/null; then
+        python3 transpile.py
+    else
+        uv run --no-project --with numpy python transpile.py
+    fi
 
 repl: build
     ./build/daughter

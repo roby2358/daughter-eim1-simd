@@ -217,8 +217,14 @@ static void layers(int n, int begin) {
 
 /*@POINTER@*/
 /*@PROCEDURE@*/
+/*@EXACT@*/
 
 static void forward_range(int n, int begin, int flags) {
+    if (mode == EXACT && !flags) {
+        for (int t = begin; t < n; t++)
+            append_exact(t);
+        return;
+    }
     /*@CALIBRATE@*/
     if (mode == DISCRETE && flags == BOTH_RULES) {
         for (int t = begin; t < n; t++)

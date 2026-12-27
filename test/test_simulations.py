@@ -29,11 +29,11 @@ class Simulations(unittest.TestCase):
 
     def test_shared_draws(self):
         sampled = json.loads(Path("simulations.json").read_text())["sampled"]
-        noise = np.random.default_rng(8143).gumbel(size=(64, 384))
+        noise = np.random.default_rng(8143).gumbel(size=(len(sampled["contexts"]), 64, 384))
         raw = subprocess.check_output(
-            ["build/daughter", "--mode", "exact", "--rollout", sampled["contexts"][0]],
+            ["build/daughter", "--mode", "exact", "--rollout", *sampled["contexts"]],
             input=noise.tobytes(),
         )
         vocab = json.loads(Path("build/config.json").read_text())["vocab"]
         text = "".join(vocab[i] for i in np.frombuffer(raw, dtype="<u2"))
-        self.assertEqual(text, sampled["Daughter"][0])
+        self.assertEqual(text, "".join(sampled["Daughter"]))
